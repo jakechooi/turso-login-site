@@ -2,7 +2,9 @@ let currentUser = null;
 let allMembers = [];
 let activeChatMemberId = null;
 let chatPollTimer = null;
-let lastRenderedSignature = "";
+let wallPollTimer = null;
+let lastRenderedChatSignature = "";
+let lastRenderedWallSignature = "";
 let draftAvatarUrl = "";
 
 async function api(url, options = {}) {
@@ -26,15 +28,15 @@ function calcAge(dobStr) {
   return age >= 0 ? `${age} yrs old` : "";
 }
 
-function isMessagesTabActive() {
-  const panel = document.getElementById("tab-messages");
+function isTabActive(tabName) {
+  const panel = document.getElementById(`tab-${tabName}`);
   return panel && !panel.classList.contains("hidden") && !document.hidden;
 }
 
 function startChatPolling() {
   stopChatPolling();
   chatPollTimer = setInterval(() => {
-    if (currentUser && activeChatMemberId && isMessagesTabActive()) {
+    if (currentUser && activeChatMemberId && isTabActive("messages")) {
       fetchAndRenderMessages(activeChatMemberId, { silent: true });
     }
   }, 2500);
@@ -44,6 +46,39 @@ function stopChatPolling() {
   if (chatPollTimer) {
     clearInterval(chatPollTimer);
     chatPollTimer = null;
+  }
+}
+
+function startWallPolling() {
+  stopWallPolling();
+  wallPollTimer = setInterval(() => {
+    if (currentUser && isTabActive("wall")) {
+      loadWall({ silent: true });
+    }
+  }, 3000);
+}
+
+function stopWallPolling() {
+  if (wallPollTimer) {
+    clearInterval(wallPollTimer);
+    wallPollTimer = null;
+  }
+}
+
+function syncActiveTabPolling(targetTab) {
+  if (targetTab === "wall") {
+    loadWall({ silent: true });
+    startWallPolling();
+    stopChatPolling();
+  } else if (targetTab === "messages") {
+    stopWallPolling();
+    if (activeChatMemberId) {
+      fetchAndRenderMessages(activeChatMemberId, { silent: true });
+      startChatPolling();
+    }
+  } else {
+    stopWallPolling();
+    stopChatPolling();
   }
 }
 
@@ -102,7 +137,7 @@ document.getElementById("login-form").addEventListener("submit", async (e) => {
       method: "POST",
       body: JSON.stringify({ username, password }),
     });
-    enterPortal(user);
+    await enterPortal(user);
   } catch (err) {
     errEl.textContent = err.message;
   }
@@ -111,10 +146,12 @@ document.getElementById("login-form").addEventListener("submit", async (e) => {
 // Logout
 document.getElementById("logout-btn").addEventListener("click", async () => {
   stopChatPolling();
+  stopWallPolling();
   await api("/api/logout", { method: "POST" });
   currentUser = null;
   activeChatMemberId = null;
-  lastRenderedSignature = "";
+  lastRenderedChatSignature = "";
+  lastRenderedWallSignature = "";
   draftAvatarUrl = "";
   document.getElementById("portal-screen").classList.add("hidden");
   document.getElementById("login-screen").classList.remove("hidden");
@@ -128,18 +165,15 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
     btn.classList.add("active");
     const targetTab = btn.dataset.tab;
     document.getElementById(`tab-${targetTab}`).classList.remove("hidden");
-
-    if (targetTab === "messages" && activeChatMemberId) {
-      fetchAndRenderMessages(activeChatMemberId, { silent: true });
-      startChatPolling();
-    } else if (targetTab !== "messages") {
-      stopChatPolling();
-    }
+    syncActiveTabPolling(targetTab);
   });
 });
 
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && currentUser && activeChatMemberId && isMessagesTabActive()) {
+  if (document.hidden || !currentUser) return;
+  if (isTabActive("wall")) {
+    loadWall({ silent: true });
+  } else if (isTabActive("messages") && activeChatMemberId) {
     fetchAndRenderMessages(activeChatMemberId, { silent: true });
   }
 });
@@ -165,21 +199,30 @@ async function enterPortal(user) {
 
   renderProfile();
   await Promise.all([loadWall(), loadMembers(), loadDues(), loadRules()]);
-  startChatPolling();
+
+  const activeBtn = document.querySelector(".nav-btn.active");
+  syncActiveTabPolling(activeBtn?.dataset.tab || "wall");
 }
 
 // --- WALL ---
-async function loadWall() {
-  const { posts } = await api("/api/wall");
-  const list = document.getElementById("wall-list");
-  list.innerHTML = posts.length
-    ? posts
-        .map((p) => {
-          const initial = p.is_anonymous ? "?" : (p.author_name[0] || "U").toUpperCase();
-          const avatarInner = p.avatar_url
-            ? `<img src="${p.avatar_url}" alt="${escapeHtml(p.author_name)}" />`
-            : initial;
-          return `
+async function loadWall({ silent = false } = {}) {
+  try {
+    const { posts } = await api("/api/wall");
+    const signature = posts
+      .map((p) => `${p.id}:${p.content}:${p.is_anonymous}:${p.can_delete}`)
+      .join("|");
+    if (silent && signature === lastRenderedWallSignature) return;
+    lastRenderedWallSignature = signature;
+
+    const list = document.getElementById("wall-list");
+    list.innerHTML = posts.length
+      ? posts
+          .map((p) => {
+            const initial = p.is_anonymous ? "?" : (p.author_name[0] || "U").toUpperCase();
+            const avatarInner = p.avatar_url
+              ? `<img src="${p.avatar_url}" alt="${escapeHtml(p.author_name)}" />`
+              : initial;
+            return `
       <div class="card">
         <div class="post-header">
           <div class="post-author">
@@ -197,14 +240,21 @@ async function loadWall() {
         </div>
         <div class="post-body">${escapeHtml(p.content)}</div>
       </div>`;
-        })
-        .join("")
-    : `<div class="card">No posts on the community wall yet. Be the first!</div>`;
+          })
+          .join("")
+      : `<div class="card">No posts on the community wall yet. Be the first!</div>`;
+  } catch {
+    if (!silent) {
+      document.getElementById("wall-list").innerHTML =
+        `<div class="card" style="color:#dc2626;">Could not load community wall.</div>`;
+    }
+  }
 }
 
 window.deletePost = async (id) => {
   await api(`/api/wall/${id}`, { method: "DELETE" });
-  loadWall();
+  lastRenderedWallSignature = "";
+  await loadWall();
 };
 
 document.getElementById("wall-form").addEventListener("submit", async (e) => {
@@ -217,7 +267,8 @@ document.getElementById("wall-form").addEventListener("submit", async (e) => {
   });
   document.getElementById("wall-input").value = "";
   document.getElementById("wall-anon").checked = false;
-  loadWall();
+  lastRenderedWallSignature = "";
+  await loadWall();
 });
 
 // --- MEMBERS & DIRECT MESSAGES ---
@@ -267,8 +318,8 @@ async function fetchAndRenderMessages(otherId, { silent = false } = {}) {
     if (otherId !== activeChatMemberId) return;
 
     const signature = `${otherId}:${messages.length}:${messages[messages.length - 1]?.id || 0}`;
-    if (silent && signature === lastRenderedSignature) return;
-    lastRenderedSignature = signature;
+    if (silent && signature === lastRenderedChatSignature) return;
+    lastRenderedChatSignature = signature;
 
     const thread = document.getElementById("chat-thread");
     const nearBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
@@ -297,7 +348,7 @@ async function fetchAndRenderMessages(otherId, { silent = false } = {}) {
 
 window.openChat = async (otherId) => {
   activeChatMemberId = otherId;
-  lastRenderedSignature = "";
+  lastRenderedChatSignature = "";
   const other = allMembers.find((m) => m.id === otherId);
   document.getElementById("chat-with-header").textContent = other
     ? `Chat with ${other.firstname} ${other.lastname} (Blk ${other.block_no} Lot ${other.lot_no})`
