@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Our Community Portal</title>
+  <title>Sun Communities 1 Homeowners Association Inc.</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -11,23 +11,84 @@
   <div id="login-screen" class="login-wrapper hidden">
     <div class="login-card">
       <div class="login-hero">
-        <div class="hero-badge">HOA &amp; Neighborhood Hub</div>
-        <h1>Welcome Home to Your Community.</h1>
+        <div class="hero-brand-row">
+          <div class="hero-badge">Sun Communities 1 HOA</div>
+        </div>
+
+        <!-- SUN, HOUSE & PEOPLE SILHOUETTE SCENE -->
+        <div class="community-scene" aria-hidden="true">
+          <svg viewBox="0 0 360 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <!-- Sun & Rays -->
+            <g class="scene-sun">
+              <circle cx="64" cy="36" r="16" fill="#f3e8ff" />
+              <path
+                d="M64 8V15M64 57V64M36 36H43M85 36H92M44.2 16.2L49.2 21.2M78.8 50.8L83.8 55.8M83.8 16.2L78.8 21.2M49.2 50.8L44.2 55.8"
+                stroke="#e9d5ff"
+                stroke-width="3"
+                stroke-linecap="round"
+              />
+            </g>
+
+            <!-- Ground Horizon -->
+            <path d="M0 104H360V120H0V104Z" fill="#09090b" fill-opacity="0.72" />
+            <line x1="16" y1="104" x2="344" y2="104" stroke="#e9d5ff" stroke-opacity="0.35" stroke-width="1.5" />
+
+            <!-- House Silhouette -->
+            <g fill="#09090b">
+              <polygon points="156,52 198,24 240,52" />
+              <rect x="217" y="25" width="9" height="16" rx="1.5" />
+              <rect x="164" y="52" width="68" height="52" rx="2" />
+              <rect x="191" y="74" width="14" height="30" rx="2" fill="#2e1065" />
+              <rect x="172" y="61" width="12" height="11" rx="1.5" fill="#d8b4fe" fill-opacity="0.75" />
+              <rect x="212" y="61" width="12" height="11" rx="1.5" fill="#d8b4fe" fill-opacity="0.75" />
+            </g>
+
+            <!-- People Silhouettes (Adult 1, Child, Adult 2) -->
+            <g fill="#09090b">
+              <!-- Person 1 -->
+              <circle cx="118" cy="74" r="5.5" />
+              <path d="M110 82C110 80.2 111.5 79 113.3 79H122.7C124.5 79 126 80.2 126 82V104H110V82Z" />
+
+              <!-- Child -->
+              <circle cx="134" cy="82" r="4.2" />
+              <path d="M128 88.5C128 87.2 129.1 86.2 130.4 86.2H137.6C138.9 86.2 140 87.2 140 88.5V104H128V88.5Z" />
+
+              <!-- Person 2 -->
+              <circle cx="268" cy="74" r="5.5" />
+              <path d="M260 82C260 80.2 261.5 79 263.3 79H272.7C274.5 79 276 80.2 276 82V104H260V82Z" />
+            </g>
+          </svg>
+        </div>
+
+        <h1>Sun Communities 1 Homeowners Association Inc.</h1>
         <p>
           Connect with neighbors, post on the community wall, track monthly dues,
-          and stay updated on neighborhood guidelines—all in one secure place.
+          and stay updated on association guidelines—all in one secure place.
         </p>
         <ul class="hero-highlights">
-          <li><span>&#9679;</span> Private Member-to-Member Messaging</li>
-          <li><span>&#9679;</span> Community Wall with Anonymous Mode</li>
-          <li><span>&#9679;</span> Real-Time Monthly Dues &amp; Rules</li>
+          <li><span>&#9728;</span> Private Member-to-Member Messaging</li>
+          <li><span>&#9728;</span> Community Wall with Anonymous Mode</li>
+          <li><span>&#9728;</span> Real-Time Monthly Dues &amp; Rules</li>
         </ul>
       </div>
 
       <div class="login-form-side">
-        <div class="brand-mark">CP</div>
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="32" cy="21" r="8" fill="currentColor" />
+            <path
+              d="M32 5V10M15 12L19 16M49 12L45 16M10 21H15M49 21H54"
+              stroke="currentColor"
+              stroke-width="3.2"
+              stroke-linecap="round"
+            />
+            <polygon points="14,38 32,26 50,38" fill="currentColor" />
+            <rect x="18" y="38" width="28" height="20" rx="2" fill="currentColor" />
+            <rect x="29" y="45" width="6" height="13" fill="#18181b" />
+          </svg>
+        </div>
         <h2>Member Sign In</h2>
-        <p class="subtitle">Enter the credentials provided by your Superadmin.</p>
+        <p class="subtitle">Sun Communities 1 Homeowners Association Inc. Portal</p>
 
         <form id="login-form" autocomplete="on">
           <div class="input-group">
@@ -64,7 +125,7 @@
         </form>
 
         <div class="login-footer-note">
-          Need an account? Contact your Community Superadmin.
+          Sun Communities 1 Homeowners Association Inc. &bull; Contact your Superadmin for access.
         </div>
       </div>
     </div>
@@ -73,6 +134,24 @@
   <!-- MAIN PORTAL VIEW (HIDDEN UNTIL LOGGED IN) -->
   <div id="portal-screen" class="portal-layout hidden">
     <aside class="sidebar">
+      <div class="sidebar-assoc">
+        <div class="sun-emblem sun-sm" aria-hidden="true">
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="32" cy="32" r="13" fill="currentColor" />
+            <path
+              d="M32 4V12M32 52V60M4 32H12M52 32H60M12.2 12.2L17.9 17.9M46.1 46.1L51.8 51.8M51.8 12.2L46.1 17.9M17.9 46.1L12.2 51.8"
+              stroke="currentColor"
+              stroke-width="4"
+              stroke-linecap="round"
+            />
+          </svg>
+        </div>
+        <div class="sidebar-assoc-text">
+          <span>Sun Communities 1</span>
+          <small>Homeowners Assoc. Inc.</small>
+        </div>
+      </div>
+
       <div class="sidebar-brand">
         <div class="avatar-circle" id="nav-avatar">U</div>
         <div>
@@ -98,7 +177,7 @@
       <section id="tab-wall" class="tab-panel active">
         <header class="section-header">
           <h2>Community Wall</h2>
-          <p>Share announcements, reminders, or post anonymously to the neighborhood.</p>
+          <p>Sun Communities 1 Homeowners Association Inc. &mdash; Share announcements, reminders, or post anonymously.</p>
         </header>
 
         <form id="wall-form" class="card compose-card">
@@ -124,7 +203,7 @@
       <section id="tab-messages" class="tab-panel hidden">
         <header class="section-header">
           <h2>Member Messages</h2>
-          <p>Select any neighbor to start a private conversation.</p>
+          <p>Select any neighbor in Sun Communities 1 to start a private conversation.</p>
         </header>
 
         <div class="chat-container card">
@@ -168,7 +247,7 @@
       <section id="tab-rules" class="tab-panel hidden">
         <header class="section-header">
           <h2>Community Rules &amp; Guidelines</h2>
-          <p>Official policies for all residents and households.</p>
+          <p>Official policies for all residents and households of Sun Communities 1.</p>
         </header>
         <div id="rules-list" class="stack-list"></div>
       </section>
@@ -204,13 +283,13 @@
                 <button type="button" id="prof-remove-photo" class="btn-text-danger">
                   Remove Photo
                 </button>
-                <small class="help-hint">JPG, PNG, or WebP (auto-resized to 256×256)</small>
+                <small class="help-hint">JPG, PNG, or WebP (auto-resized to 256&times;256)</small>
               </div>
             </div>
 
             <div class="input-group">
               <label for="prof-color">Fallback Avatar Badge Color</label>
-              <input type="color" id="prof-color" value="#2563eb" />
+              <input type="color" id="prof-color" value="#7e22ce" />
             </div>
             <div class="input-group">
               <label for="prof-bio">Short Bio / Household Note</label>
