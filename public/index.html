@@ -7,6 +7,54 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <!-- Tiny inline icon set (keeps the UI crisp without extra requests) -->
+  <svg xmlns="http://www.w3.org/2000/svg" class="svg-sprite" aria-hidden="true">
+    <symbol id="i-panel" viewBox="0 0 24 24">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M9 4v16" />
+      <path d="m13.5 9 3 3-3 3" />
+    </symbol>
+    <symbol id="i-home" viewBox="0 0 24 24">
+      <path d="M3 10.5 12 3l9 7.5" />
+      <path d="M5.5 9.5V21h13V9.5" />
+      <path d="M9.5 21v-6h5v6" />
+    </symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24">
+      <path d="M21 11.5a8 8 0 0 1-11.7 7.1L4 20.5l1.9-5.1A8 8 0 1 1 21 11.5Z" />
+      <path d="M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01" />
+    </symbol>
+    <symbol id="i-amenity" viewBox="0 0 24 24">
+      <path d="M4 21V8.5L12 3l8 5.5V21" />
+      <path d="M9 21v-6h6v6" />
+      <path d="M4 12h16" />
+    </symbol>
+    <symbol id="i-dues" viewBox="0 0 24 24">
+      <rect x="2.5" y="5" width="19" height="14" rx="2.5" />
+      <path d="M2.5 10h19" />
+      <path d="M6 15h4" />
+    </symbol>
+    <symbol id="i-rules" viewBox="0 0 24 24">
+      <path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v16H6.5A2.5 2.5 0 0 0 4 20.5V4.5Z" />
+      <path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v4H6.5A2.5 2.5 0 0 1 4 20.5Z" />
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 21a8 8 0 0 1 16 0" />
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <path d="M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6l-7-3Z" />
+      <path d="m9 12 2 2 4-4" />
+    </symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24">
+      <path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3" />
+      <path d="m10 8-4 4 4 4" />
+      <path d="M6 12h10" />
+    </symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24">
+      <path d="M4 7h16M4 12h16M4 17h16" />
+    </symbol>
+  </svg>
+
   <!-- STYLISH LOGIN VIEW (HIDDEN UNTIL AUTH CHECK CONFIRMS LOGGED OUT) -->
   <div id="login-screen" class="login-wrapper hidden">
     <div class="login-card">
@@ -126,28 +174,49 @@
 
   <!-- MAIN PORTAL VIEW (HIDDEN UNTIL LOGGED IN) -->
   <div id="portal-screen" class="portal-layout hidden">
-    <aside class="sidebar">
-      <div class="sidebar-assoc">
-        <div class="sun-emblem sun-sm" aria-hidden="true">
-          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <circle cx="32" cy="32" r="13" fill="currentColor" />
-            <path
-              d="M32 4V12M32 52V60M4 32H12M52 32H60M12.2 12.2L17.9 17.9M46.1 46.1L51.8 51.8M51.8 12.2L46.1 17.9M17.9 46.1L12.2 51.8"
-              stroke="currentColor"
-              stroke-width="4"
-              stroke-linecap="round"
-            />
-          </svg>
+    <header class="mobile-topbar">
+      <button type="button" id="mobile-menu-btn" class="mobile-menu-btn" aria-label="Open menu">
+        <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg>
+      </button>
+      <span class="mobile-title">Sun Communities 1</span>
+    </header>
+
+    <div id="sidebar-backdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
+
+    <aside class="sidebar" id="app-sidebar">
+      <div class="sidebar-head">
+        <div class="sidebar-assoc">
+          <div class="sun-emblem sun-sm" aria-hidden="true">
+            <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="32" cy="32" r="13" fill="currentColor" />
+              <path
+                d="M32 4V12M32 52V60M4 32H12M52 32H60M12.2 12.2L17.9 17.9M46.1 46.1L51.8 51.8M51.8 12.2L46.1 17.9M17.9 46.1L12.2 51.8"
+                stroke="currentColor"
+                stroke-width="4"
+                stroke-linecap="round"
+              />
+            </svg>
+          </div>
+          <div class="sidebar-assoc-text">
+            <span>Sun Communities 1</span>
+            <small>Homeowners Assoc. Inc.</small>
+          </div>
         </div>
-        <div class="sidebar-assoc-text">
-          <span>Sun Communities 1</span>
-          <small>Homeowners Assoc. Inc.</small>
-        </div>
+        <button
+          type="button"
+          id="sidebar-toggle"
+          class="sidebar-toggle"
+          aria-expanded="true"
+          aria-label="Collapse menu"
+          title="Collapse menu"
+        >
+          <svg class="icon" aria-hidden="true"><use href="#i-panel"></use></svg>
+        </button>
       </div>
 
       <div class="sidebar-brand">
         <div class="avatar-circle" id="nav-avatar">U</div>
-        <div>
+        <div class="sidebar-brand-text">
           <strong id="nav-fullname">Member Name</strong>
           <small id="nav-unit">Blk - Lot -</small>
           <div class="sidebar-badges">
@@ -157,17 +226,41 @@
         </div>
       </div>
 
-      <nav class="nav-links">
-        <button class="nav-btn active" data-tab="wall">Community Wall</button>
-        <button class="nav-btn" data-tab="messages">Direct Messages</button>
-        <button class="nav-btn" data-tab="amenities">Court, Pool &amp; Usables</button>
-        <button class="nav-btn dues-only" data-tab="dues">Monthly Dues</button>
-        <button class="nav-btn" data-tab="rules">Community Rules</button>
-        <button class="nav-btn" data-tab="profile">My Profile</button>
-        <button class="nav-btn admin-only hidden" data-tab="admin">Superadmin Panel</button>
+      <nav class="nav-links" aria-label="Portal sections">
+        <button class="nav-btn active" data-tab="wall" title="Community Wall">
+          <svg class="nav-icon" aria-hidden="true"><use href="#i-home"></use></svg>
+          <span class="nav-label">Community Wall</span>
+        </button>
+        <button class="nav-btn" data-tab="messages" title="Direct Messages">
+          <svg class="nav-icon" aria-hidden="true"><use href="#i-chat"></use></svg>
+          <span class="nav-label">Direct Messages</span>
+        </button>
+        <button class="nav-btn" data-tab="amenities" title="Court, Pool &amp; Usables">
+          <svg class="nav-icon" aria-hidden="true"><use href="#i-amenity"></use></svg>
+          <span class="nav-label">Court, Pool &amp; Usables</span>
+        </button>
+        <button class="nav-btn dues-only" data-tab="dues" title="Monthly Dues">
+          <svg class="nav-icon" aria-hidden="true"><use href="#i-dues"></use></svg>
+          <span class="nav-label">Monthly Dues</span>
+        </button>
+        <button class="nav-btn" data-tab="rules" title="Community Rules">
+          <svg class="nav-icon" aria-hidden="true"><use href="#i-rules"></use></svg>
+          <span class="nav-label">Community Rules</span>
+        </button>
+        <button class="nav-btn" data-tab="profile" title="My Profile">
+          <svg class="nav-icon" aria-hidden="true"><use href="#i-user"></use></svg>
+          <span class="nav-label">My Profile</span>
+        </button>
+        <button class="nav-btn admin-only hidden" data-tab="admin" title="Superadmin Panel">
+          <svg class="nav-icon" aria-hidden="true"><use href="#i-shield"></use></svg>
+          <span class="nav-label">Superadmin Panel</span>
+        </button>
       </nav>
 
-      <button id="logout-btn" class="btn-logout">Log Out</button>
+      <button id="logout-btn" class="btn-logout" title="Log Out">
+        <svg class="nav-icon" aria-hidden="true"><use href="#i-logout"></use></svg>
+        <span class="nav-label">Log Out</span>
+      </button>
     </aside>
 
     <main class="main-content">
@@ -192,6 +285,7 @@
             </label>
             <button type="submit" class="btn-primary">Post to Wall</button>
           </div>
+          <p id="wall-error" class="form-error" aria-live="polite"></p>
         </form>
 
         <div id="wall-list" class="stack-list feed-scroll-frame"></div>
@@ -213,6 +307,7 @@
               <input type="text" id="chat-input" placeholder="Type a message..." required />
               <button type="submit" class="btn-primary">Send</button>
             </form>
+            <p id="chat-error" class="form-error chat-error" aria-live="polite"></p>
           </div>
         </div>
       </section>
@@ -554,6 +649,6 @@
     </main>
   </div>
 
-  <script src="app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>
