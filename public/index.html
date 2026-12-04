@@ -7,8 +7,8 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <!-- STYLISH LOGIN VIEW -->
-  <div id="login-screen" class="login-wrapper">
+  <!-- STYLISH LOGIN VIEW (HIDDEN UNTIL AUTH CHECK CONFIRMS LOGGED OUT) -->
+  <div id="login-screen" class="login-wrapper hidden">
     <div class="login-card">
       <div class="login-hero">
         <div class="hero-badge">HOA &amp; Neighborhood Hub</div>
@@ -188,8 +188,28 @@
 
           <form id="profile-form" class="card">
             <h3>Customize Profile</h3>
+
+            <div class="avatar-upload-row">
+              <div class="avatar-circle avatar-lg" id="prof-preview">U</div>
+              <div class="avatar-upload-controls">
+                <label class="btn-secondary-outline" for="prof-photo-input">
+                  Upload Picture
+                </label>
+                <input
+                  type="file"
+                  id="prof-photo-input"
+                  accept="image/png,image/jpeg,image/webp"
+                  class="hidden"
+                />
+                <button type="button" id="prof-remove-photo" class="btn-text-danger">
+                  Remove Photo
+                </button>
+                <small class="help-hint">JPG, PNG, or WebP (auto-resized to 256×256)</small>
+              </div>
+            </div>
+
             <div class="input-group">
-              <label for="prof-color">Avatar Badge Color</label>
+              <label for="prof-color">Fallback Avatar Badge Color</label>
               <input type="color" id="prof-color" value="#2563eb" />
             </div>
             <div class="input-group">

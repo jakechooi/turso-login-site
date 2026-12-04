@@ -1,6 +1,9 @@
 let currentUser = null;
 let allMembers = [];
 let activeChatMemberId = null;
+let chatPollTimer = null;
+let lastRenderedSignature = "";
+let draftAvatarUrl = "";
 
 async function api(url, options = {}) {
   const res = await fetch(url, {
@@ -21,6 +24,62 @@ function calcAge(dobStr) {
   const m = now.getMonth() - dob.getMonth();
   if (m < 0 || (m === 0 && now.getDate() < dob.getDate())) age--;
   return age >= 0 ? `${age} yrs old` : "";
+}
+
+function isMessagesTabActive() {
+  const panel = document.getElementById("tab-messages");
+  return panel && !panel.classList.contains("hidden") && !document.hidden;
+}
+
+function startChatPolling() {
+  stopChatPolling();
+  chatPollTimer = setInterval(() => {
+    if (currentUser && activeChatMemberId && isMessagesTabActive()) {
+      fetchAndRenderMessages(activeChatMemberId, { silent: true });
+    }
+  }, 2500);
+}
+
+function stopChatPolling() {
+  if (chatPollTimer) {
+    clearInterval(chatPollTimer);
+    chatPollTimer = null;
+  }
+}
+
+function renderAvatarElement(el, { name = "U", color = "#2563eb", avatarUrl = "" }) {
+  const initial = (String(name || "U").trim()[0] || "U").toUpperCase();
+  el.style.background = color || "#2563eb";
+  if (avatarUrl) {
+    el.innerHTML = `<img src="${avatarUrl}" alt="${escapeHtml(name)}" />`;
+  } else {
+    el.textContent = initial;
+  }
+}
+
+function resizeImageToDataUrl(file, maxSize = 256) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Failed to read image file."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Invalid image file."));
+      img.onload = () => {
+        const scale = Math.min(maxSize / img.width, maxSize / img.height, 1);
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, w, h);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+        resolve(dataUrl);
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 // Show / Hide password button on login form
@@ -51,8 +110,12 @@ document.getElementById("login-form").addEventListener("submit", async (e) => {
 
 // Logout
 document.getElementById("logout-btn").addEventListener("click", async () => {
+  stopChatPolling();
   await api("/api/logout", { method: "POST" });
   currentUser = null;
+  activeChatMemberId = null;
+  lastRenderedSignature = "";
+  draftAvatarUrl = "";
   document.getElementById("portal-screen").classList.add("hidden");
   document.getElementById("login-screen").classList.remove("hidden");
 });
@@ -63,23 +126,38 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
     document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
     btn.classList.add("active");
-    document.getElementById(`tab-${btn.dataset.tab}`).classList.remove("hidden");
+    const targetTab = btn.dataset.tab;
+    document.getElementById(`tab-${targetTab}`).classList.remove("hidden");
+
+    if (targetTab === "messages" && activeChatMemberId) {
+      fetchAndRenderMessages(activeChatMemberId, { silent: true });
+      startChatPolling();
+    } else if (targetTab !== "messages") {
+      stopChatPolling();
+    }
   });
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && currentUser && activeChatMemberId && isMessagesTabActive()) {
+    fetchAndRenderMessages(activeChatMemberId, { silent: true });
+  }
 });
 
 async function enterPortal(user) {
   currentUser = user;
+  draftAvatarUrl = user.avatar_url || "";
   document.getElementById("login-screen").classList.add("hidden");
   document.getElementById("portal-screen").classList.remove("hidden");
 
-  // Update sidebar user info
-  const avatar = document.getElementById("nav-avatar");
-  avatar.textContent = (user.firstname[0] || "U").toUpperCase();
-  avatar.style.background = user.avatar_color;
+  renderAvatarElement(document.getElementById("nav-avatar"), {
+    name: user.firstname,
+    color: user.avatar_color,
+    avatarUrl: user.avatar_url,
+  });
   document.getElementById("nav-fullname").textContent = `${user.firstname} ${user.lastname}`;
   document.getElementById("nav-unit").textContent = `Blk ${user.block_no} Lot ${user.lot_no} (${user.user_type})`;
 
-  // Toggle superadmin controls
   const isAdmin = user.user_type === "superadmin";
   document.querySelectorAll(".admin-only").forEach((el) => {
     el.classList.toggle("hidden", !isAdmin);
@@ -87,6 +165,7 @@ async function enterPortal(user) {
 
   renderProfile();
   await Promise.all([loadWall(), loadMembers(), loadDues(), loadRules()]);
+  startChatPolling();
 }
 
 // --- WALL ---
@@ -95,13 +174,17 @@ async function loadWall() {
   const list = document.getElementById("wall-list");
   list.innerHTML = posts.length
     ? posts
-        .map(
-          (p) => `
+        .map((p) => {
+          const initial = p.is_anonymous ? "?" : (p.author_name[0] || "U").toUpperCase();
+          const avatarInner = p.avatar_url
+            ? `<img src="${p.avatar_url}" alt="${escapeHtml(p.author_name)}" />`
+            : initial;
+          return `
       <div class="card">
         <div class="post-header">
           <div class="post-author">
-            <div class="avatar-circle" style="background:${p.avatar_color};width:34px;height:34px;font-size:0.85rem;">
-              ${p.is_anonymous ? "?" : p.author_name[0].toUpperCase()}
+            <div class="avatar-circle" style="background:${p.avatar_color};width:36px;height:36px;font-size:0.85rem;">
+              ${avatarInner}
             </div>
             <div>
               <strong>${escapeHtml(p.author_name)}</strong>
@@ -113,8 +196,8 @@ async function loadWall() {
           ${p.can_delete ? `<button class="eye-btn" style="position:static;transform:none;color:#dc2626;" onclick="deletePost(${p.id})">Delete</button>` : ""}
         </div>
         <div class="post-body">${escapeHtml(p.content)}</div>
-      </div>`
-        )
+      </div>`;
+        })
         .join("")
     : `<div class="card">No posts on the community wall yet. Be the first!</div>`;
 }
@@ -146,17 +229,27 @@ async function loadMembers() {
   const listEl = document.getElementById("chat-member-list");
   listEl.innerHTML = others.length
     ? others
-        .map(
-          (m) => `
-      <button class="member-item" data-id="${m.id}" onclick="openChat(${m.id})">
-        <strong>${escapeHtml(m.firstname)} ${escapeHtml(m.lastname)}</strong>
-        <div style="font-size:0.78rem;color:#64748b;">Blk ${escapeHtml(m.block_no)} Lot ${escapeHtml(m.lot_no)}</div>
-      </button>`
-        )
+        .map((m) => {
+          const initial = (m.firstname[0] || "U").toUpperCase();
+          const avatarInner = m.avatar_url
+            ? `<img src="${m.avatar_url}" alt="${escapeHtml(m.firstname)}" />`
+            : initial;
+          return `
+      <button class="member-item ${m.id === activeChatMemberId ? "active" : ""}" data-id="${m.id}" onclick="openChat(${m.id})">
+        <div class="member-row-inner">
+          <div class="avatar-circle" style="background:${m.avatar_color};width:34px;height:34px;font-size:0.82rem;">
+            ${avatarInner}
+          </div>
+          <div>
+            <strong>${escapeHtml(m.firstname)} ${escapeHtml(m.lastname)}</strong>
+            <div style="font-size:0.78rem;color:#64748b;">Blk ${escapeHtml(m.block_no)} Lot ${escapeHtml(m.lot_no)}</div>
+          </div>
+        </div>
+      </button>`;
+        })
         .join("")
     : `<div style="padding:1rem;color:#64748b;font-size:0.9rem;">No other members yet.</div>`;
 
-  // Populate Superadmin dues dropdown
   const select = document.getElementById("due-member-select");
   if (select) {
     select.innerHTML = members
@@ -168,8 +261,43 @@ async function loadMembers() {
   }
 }
 
+async function fetchAndRenderMessages(otherId, { silent = false } = {}) {
+  try {
+    const { messages } = await api(`/api/messages/${otherId}`);
+    if (otherId !== activeChatMemberId) return;
+
+    const signature = `${otherId}:${messages.length}:${messages[messages.length - 1]?.id || 0}`;
+    if (silent && signature === lastRenderedSignature) return;
+    lastRenderedSignature = signature;
+
+    const thread = document.getElementById("chat-thread");
+    const nearBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
+
+    thread.innerHTML = messages.length
+      ? messages
+          .map(
+            (m) => `
+        <div class="msg-bubble ${m.sender_id === currentUser.id ? "mine" : ""}">
+          ${escapeHtml(m.body)}
+        </div>`
+          )
+          .join("")
+      : `<div style="color:#64748b;font-size:0.88rem;">No messages yet. Say hello!</div>`;
+
+    if (!silent || nearBottom) {
+      thread.scrollTop = thread.scrollHeight;
+    }
+  } catch {
+    if (!silent) {
+      document.getElementById("chat-thread").innerHTML =
+        `<div style="color:#dc2626;font-size:0.88rem;">Could not load messages.</div>`;
+    }
+  }
+}
+
 window.openChat = async (otherId) => {
   activeChatMemberId = otherId;
+  lastRenderedSignature = "";
   const other = allMembers.find((m) => m.id === otherId);
   document.getElementById("chat-with-header").textContent = other
     ? `Chat with ${other.firstname} ${other.lastname} (Blk ${other.block_no} Lot ${other.lot_no})`
@@ -180,19 +308,8 @@ window.openChat = async (otherId) => {
     el.classList.toggle("active", Number(el.dataset.id) === otherId);
   });
 
-  const { messages } = await api(`/api/messages/${otherId}`);
-  const thread = document.getElementById("chat-thread");
-  thread.innerHTML = messages.length
-    ? messages
-        .map(
-          (m) => `
-      <div class="msg-bubble ${m.sender_id === currentUser.id ? "mine" : ""}">
-        ${escapeHtml(m.body)}
-      </div>`
-        )
-        .join("")
-    : `<div style="color:#64748b;font-size:0.88rem;">No messages yet. Say hello!</div>`;
-  thread.scrollTop = thread.scrollHeight;
+  await fetchAndRenderMessages(otherId, { silent: false });
+  startChatPolling();
 };
 
 document.getElementById("chat-form").addEventListener("submit", async (e) => {
@@ -200,12 +317,13 @@ document.getElementById("chat-form").addEventListener("submit", async (e) => {
   if (!activeChatMemberId) return;
   const inp = document.getElementById("chat-input");
   const body = inp.value;
+  if (!body.trim()) return;
   inp.value = "";
   await api("/api/messages", {
     method: "POST",
     body: JSON.stringify({ recipient_id: activeChatMemberId, body }),
   });
-  openChat(activeChatMemberId);
+  await fetchAndRenderMessages(activeChatMemberId, { silent: false });
 });
 
 // --- DUES ---
@@ -258,6 +376,15 @@ async function loadRules() {
 }
 
 // --- PROFILE ---
+function updateProfilePreview() {
+  const color = document.getElementById("prof-color").value;
+  renderAvatarElement(document.getElementById("prof-preview"), {
+    name: currentUser?.firstname || "U",
+    color,
+    avatarUrl: draftAvatarUrl,
+  });
+}
+
 function renderProfile() {
   const u = currentUser;
   document.getElementById("profile-readonly").innerHTML = `
@@ -272,7 +399,33 @@ function renderProfile() {
   `;
   document.getElementById("prof-color").value = u.avatar_color;
   document.getElementById("prof-bio").value = u.bio;
+  draftAvatarUrl = u.avatar_url || "";
+  updateProfilePreview();
 }
+
+document.getElementById("prof-color").addEventListener("input", updateProfilePreview);
+
+document.getElementById("prof-photo-input").addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  const msg = document.getElementById("prof-msg");
+  if (!file) return;
+  try {
+    msg.textContent = "Processing picture...";
+    draftAvatarUrl = await resizeImageToDataUrl(file, 256);
+    updateProfilePreview();
+    msg.textContent = "Picture ready—click Save Profile to apply.";
+  } catch (err) {
+    msg.textContent = err.message;
+  } finally {
+    e.target.value = "";
+  }
+});
+
+document.getElementById("prof-remove-photo").addEventListener("click", () => {
+  draftAvatarUrl = "";
+  updateProfilePreview();
+  document.getElementById("prof-msg").textContent = "Photo removed—click Save Profile to apply.";
+});
 
 document.getElementById("profile-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -282,13 +435,14 @@ document.getElementById("profile-form").addEventListener("submit", async (e) => 
       method: "PUT",
       body: JSON.stringify({
         avatar_color: document.getElementById("prof-color").value,
+        avatar_url: draftAvatarUrl,
         bio: document.getElementById("prof-bio").value,
         new_password: document.getElementById("prof-pass").value,
       }),
     });
     document.getElementById("prof-pass").value = "";
     msg.textContent = "Profile updated!";
-    enterPortal(user);
+    await enterPortal(user);
   } catch (err) {
     msg.textContent = err.message;
   }
@@ -347,12 +501,13 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
-// Auto-restore session on page load
+// Auto-restore session on page load without flashing the login form
 (async () => {
   try {
     const { user } = await api("/api/me");
-    enterPortal(user);
+    await enterPortal(user);
   } catch {
-    // Stay on login screen
+    document.getElementById("portal-screen").classList.add("hidden");
+    document.getElementById("login-screen").classList.remove("hidden");
   }
 })();

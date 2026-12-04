@@ -41,6 +41,13 @@ function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(derived, original);
 }
 
+function isValidAvatarDataUrl(val) {
+  if (!val) return true;
+  if (typeof val !== "string") return false;
+  if (val.length > 350000) return false; // ~260KB max data URL
+  return /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(val);
+}
+
 async function runStep(label, sql, args = []) {
   try {
     return await db.execute({ sql, args });
@@ -77,9 +84,19 @@ function ensureDb() {
           user_type TEXT NOT NULL DEFAULT 'member',
           bio TEXT DEFAULT '',
           avatar_color TEXT DEFAULT '#2563eb',
+          avatar_url TEXT DEFAULT '',
           created_at INTEGER NOT NULL
         )`
       );
+
+      // Safe migration if members existed before avatar_url was added
+      try {
+        await db.execute(
+          "ALTER TABLE members ADD COLUMN avatar_url TEXT DEFAULT ''"
+        );
+      } catch {
+        // Column already exists
+      }
 
       await runStep(
         "create_sessions",
@@ -154,8 +171,8 @@ function ensureDb() {
         await runStep(
           "seed_superadmin",
           `INSERT INTO members
-           (username, password_hash, lastname, firstname, middlename, birthdate, gender, nationality, block_no, lot_no, total_household, user_type, bio, avatar_color, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'superadmin', ?, '#0f172a', ?)`,
+           (username, password_hash, lastname, firstname, middlename, birthdate, gender, nationality, block_no, lot_no, total_household, user_type, bio, avatar_color, avatar_url, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'superadmin', ?, '#0f172a', '', ?)`,
           [
             adminUser,
             hashPassword(adminPass),
@@ -247,6 +264,7 @@ function formatMember(row) {
     user_type: String(row.user_type),
     bio: String(row.bio || ""),
     avatar_color: String(row.avatar_color || "#2563eb"),
+    avatar_url: String(row.avatar_url || ""),
   };
 }
 
@@ -274,7 +292,7 @@ async function getAuthenticatedUser(req) {
   return formatMember(row);
 }
 
-app.use(express.json());
+app.use(express.json({ limit: "1mb" }));
 
 app.use(async (req, res, next) => {
   try {
@@ -370,6 +388,19 @@ app.put("/api/profile", async (req, res) => {
     ? req.body.avatar_color
     : user.avatar_color;
   const newPassword = String(req.body?.new_password || "");
+  const hasAvatarUrlField = Object.prototype.hasOwnProperty.call(
+    req.body || {},
+    "avatar_url"
+  );
+  const avatarUrl = hasAvatarUrlField
+    ? String(req.body?.avatar_url || "")
+    : user.avatar_url;
+
+  if (!isValidAvatarDataUrl(avatarUrl)) {
+    return res
+      .status(400)
+      .json({ error: "Invalid or oversized profile picture." });
+  }
 
   if (newPassword && newPassword.length < 8) {
     return res
@@ -379,13 +410,13 @@ app.put("/api/profile", async (req, res) => {
 
   if (newPassword) {
     await db.execute({
-      sql: "UPDATE members SET bio = ?, avatar_color = ?, password_hash = ? WHERE id = ?",
-      args: [bio, avatarColor, hashPassword(newPassword), user.id],
+      sql: "UPDATE members SET bio = ?, avatar_color = ?, avatar_url = ?, password_hash = ? WHERE id = ?",
+      args: [bio, avatarColor, avatarUrl, hashPassword(newPassword), user.id],
     });
   } else {
     await db.execute({
-      sql: "UPDATE members SET bio = ?, avatar_color = ? WHERE id = ?",
-      args: [bio, avatarColor, user.id],
+      sql: "UPDATE members SET bio = ?, avatar_color = ?, avatar_url = ? WHERE id = ?",
+      args: [bio, avatarColor, avatarUrl, user.id],
     });
   }
 
@@ -496,7 +527,7 @@ app.get("/api/wall", async (req, res) => {
 
   const result = await db.execute(`
     SELECT w.id, w.content, w.is_anonymous, w.created_at, w.author_id,
-           m.firstname, m.lastname, m.block_no, m.lot_no, m.avatar_color
+           m.firstname, m.lastname, m.block_no, m.lot_no, m.avatar_color, m.avatar_url
     FROM wall_posts w
     JOIN members m ON m.id = w.author_id
     ORDER BY w.created_at DESC
@@ -505,6 +536,8 @@ app.get("/api/wall", async (req, res) => {
 
   const posts = result.rows.map((r) => {
     const anon = Number(r.is_anonymous) === 1;
+    const isOwner = Number(r.author_id) === user.id;
+    const isSuperadmin = user.user_type === "superadmin";
     return {
       id: Number(r.id),
       content: String(r.content),
@@ -515,8 +548,8 @@ app.get("/api/wall", async (req, res) => {
         : `${r.firstname} ${r.lastname}`,
       author_unit: anon ? "Hidden Unit" : `Blk ${r.block_no} Lot ${r.lot_no}`,
       avatar_color: anon ? "#64748b" : String(r.avatar_color || "#2563eb"),
-      can_delete:
-        user.user_type === "superadmin" || Number(r.author_id) === user.id,
+      avatar_url: anon ? "" : String(r.avatar_url || ""),
+      can_delete: isSuperadmin || isOwner,
     };
   });
 
@@ -549,17 +582,33 @@ app.delete("/api/wall/:id", async (req, res) => {
   if (!user) return res.status(401).json({ error: "Unauthorized." });
 
   const postId = Number(req.params.id);
-  if (user.user_type === "superadmin") {
-    await db.execute({
-      sql: "DELETE FROM wall_posts WHERE id = ?",
-      args: [postId],
-    });
-  } else {
-    await db.execute({
-      sql: "DELETE FROM wall_posts WHERE id = ? AND author_id = ?",
-      args: [postId, user.id],
-    });
+  if (!Number.isInteger(postId) || postId <= 0) {
+    return res.status(400).json({ error: "Invalid post ID." });
   }
+
+  const existing = await db.execute({
+    sql: "SELECT id, author_id FROM wall_posts WHERE id = ?",
+    args: [postId],
+  });
+
+  const post = existing.rows[0];
+  if (!post) {
+    return res.status(404).json({ error: "Post not found." });
+  }
+
+  const isOwner = Number(post.author_id) === user.id;
+  const isSuperadmin = user.user_type === "superadmin";
+  if (!isSuperadmin && !isOwner) {
+    return res
+      .status(403)
+      .json({ error: "Only the superadmin or post owner can delete this post." });
+  }
+
+  await db.execute({
+    sql: "DELETE FROM wall_posts WHERE id = ?",
+    args: [postId],
+  });
+
   res.json({ ok: true });
 });
 
