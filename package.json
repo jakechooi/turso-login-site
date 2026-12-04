@@ -1,0 +1,11 @@
+{
+  "name": "turso-login-site",
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "@libsql/client": "^0.14.0",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.0",
+    "serverless-http": "^3.2.0"
+  }
+}

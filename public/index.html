@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Account Portal</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="card">
+    <!-- Auth View (Login / Register) -->
+    <section id="auth-view">
+      <div class="tabs">
+        <button id="tab-login" class="tab active" type="button">Log In</button>
+        <button id="tab-register" class="tab" type="button">Register</button>
+      </div>
+
+      <h1 id="form-title">Welcome Back</h1>
+      <p id="form-subtitle" class="subtitle">Sign in to access your account.</p>
+
+      <form id="auth-form">
+        <label for="username">Username</label>
+        <input
+          id="username"
+          name="username"
+          type="text"
+          autocomplete="username"
+          placeholder="e.g. jakechooi"
+          required
+        />
+
+        <label for="password">Password</label>
+        <input
+          id="password"
+          name="password"
+          type="password"
+          autocomplete="current-password"
+          placeholder="At least 8 characters"
+          required
+        />
+
+        <button id="submit-btn" type="submit" class="btn-primary">Log In</button>
+      </form>
+
+      <p id="status-msg" class="status" role="alert"></p>
+    </section>
+
+    <!-- Logged-In Dashboard View -->
+    <section id="dashboard-view" class="hidden">
+      <div class="badge">Authenticated</div>
+      <h1>Hello, <span id="user-display"></span>!</h1>
+      <p class="subtitle">Your session is active and verified against Turso.</p>
+
+      <div class="info-box">
+        <div><strong>User ID:</strong> <span id="user-id"></span></div>
+        <div><strong>Username:</strong> <span id="user-name"></span></div>
+      </div>
+
+      <button id="logout-btn" type="button" class="btn-secondary">Log Out</button>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
