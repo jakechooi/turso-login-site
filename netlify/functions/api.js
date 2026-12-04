@@ -126,6 +126,32 @@ function ensureDb() {
       );
 
       await runStep(
+        "create_wall_hearts",
+        `CREATE TABLE IF NOT EXISTS wall_hearts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          post_id INTEGER NOT NULL,
+          user_id INTEGER NOT NULL,
+          created_at INTEGER NOT NULL,
+          UNIQUE(post_id, user_id),
+          FOREIGN KEY (post_id) REFERENCES wall_posts(id) ON DELETE CASCADE,
+          FOREIGN KEY (user_id) REFERENCES members(id) ON DELETE CASCADE
+        )`
+      );
+
+      await runStep(
+        "create_wall_comments",
+        `CREATE TABLE IF NOT EXISTS wall_comments (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          post_id INTEGER NOT NULL,
+          author_id INTEGER NOT NULL,
+          content TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          FOREIGN KEY (post_id) REFERENCES wall_posts(id) ON DELETE CASCADE,
+          FOREIGN KEY (author_id) REFERENCES members(id) ON DELETE CASCADE
+        )`
+      );
+
+      await runStep(
         "create_direct_messages",
         `CREATE TABLE IF NOT EXISTS direct_messages (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -707,7 +733,6 @@ app.patch("/api/admin/members/:id/delinquent", async (req, res) => {
     args: [flag, memberId],
   });
 
-  // Also sync is_delinquent column on child accounts under this member
   await db.execute({
     sql: "UPDATE members SET is_delinquent = ? WHERE parent_member_id = ?",
     args: [flag, memberId],
@@ -798,7 +823,7 @@ app.post("/api/admin/members", async (req, res) => {
   }
 });
 
-// --- COMMUNITY WALL (Named or Anonymous) ---
+// --- COMMUNITY WALL (Feed, Hearts & Comments) ---
 app.get("/api/wall", async (req, res) => {
   const user = await getAuthenticatedUser(req);
   if (!user) return res.status(401).json({ error: "Unauthorized." });
@@ -808,14 +833,34 @@ app.get("/api/wall", async (req, res) => {
     buildMemberList(allMembersRes.rows).map((m) => [m.id, m])
   );
 
-  const result = await db.execute(`
-    SELECT w.id, w.content, w.is_anonymous, w.created_at, w.author_id
-    FROM wall_posts w
-    ORDER BY w.created_at DESC
-    LIMIT 100
-  `);
+  const [postsRes, heartsRes, commentsRes] = await Promise.all([
+    db.execute(`
+      SELECT w.id, w.content, w.is_anonymous, w.created_at, w.author_id
+      FROM wall_posts w
+      ORDER BY w.created_at DESC
+      LIMIT 100
+    `),
+    db.execute("SELECT post_id, user_id FROM wall_hearts"),
+    db.execute("SELECT post_id FROM wall_comments"),
+  ]);
 
-  const posts = result.rows.map((r) => {
+  const heartCountByPost = new Map();
+  const heartedByMeSet = new Set();
+  for (const h of heartsRes.rows) {
+    const pid = Number(h.post_id);
+    const uid = Number(h.user_id);
+    heartCountByPost.set(pid, (heartCountByPost.get(pid) || 0) + 1);
+    if (uid === user.id) heartedByMeSet.add(pid);
+  }
+
+  const commentCountByPost = new Map();
+  for (const c of commentsRes.rows) {
+    const pid = Number(c.post_id);
+    commentCountByPost.set(pid, (commentCountByPost.get(pid) || 0) + 1);
+  }
+
+  const posts = postsRes.rows.map((r) => {
+    const postId = Number(r.id);
     const anon = Number(r.is_anonymous) === 1;
     const authorId = Number(r.author_id);
     const author = memberMap.get(authorId);
@@ -823,7 +868,7 @@ app.get("/api/wall", async (req, res) => {
     const isSuperadmin = user.user_type === "superadmin";
 
     return {
-      id: Number(r.id),
+      id: postId,
       content: String(r.content),
       is_anonymous: anon,
       created_at: Number(r.created_at),
@@ -843,6 +888,9 @@ app.get("/api/wall", async (req, res) => {
         ? "#52525b"
         : String(author?.avatar_color || "#7e22ce"),
       avatar_url: anon ? "" : String(author?.avatar_url || ""),
+      heart_count: heartCountByPost.get(postId) || 0,
+      hearted_by_me: heartedByMeSet.has(postId),
+      comment_count: commentCountByPost.get(postId) || 0,
       can_delete: isSuperadmin || isOwner,
     };
   });
@@ -869,6 +917,161 @@ app.post("/api/wall", async (req, res) => {
   });
 
   res.status(201).json({ ok: true });
+});
+
+app.post("/api/wall/:id/react", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: "Unauthorized." });
+
+  const postId = Number(req.params.id);
+  if (!Number.isInteger(postId) || postId <= 0) {
+    return res.status(400).json({ error: "Invalid post ID." });
+  }
+
+  const existing = await db.execute({
+    sql: "SELECT id FROM wall_hearts WHERE post_id = ? AND user_id = ?",
+    args: [postId, user.id],
+  });
+
+  let hearted = false;
+  if (existing.rows.length > 0) {
+    await db.execute({
+      sql: "DELETE FROM wall_hearts WHERE post_id = ? AND user_id = ?",
+      args: [postId, user.id],
+    });
+    hearted = false;
+  } else {
+    await db.execute({
+      sql: "INSERT INTO wall_hearts (post_id, user_id, created_at) VALUES (?, ?, ?)",
+      args: [postId, user.id, Date.now()],
+    });
+    hearted = true;
+  }
+
+  const countRes = await db.execute({
+    sql: "SELECT COUNT(*) as c FROM wall_hearts WHERE post_id = ?",
+    args: [postId],
+  });
+
+  res.json({
+    ok: true,
+    hearted,
+    heart_count: Number(countRes.rows[0]?.c || 0),
+  });
+});
+
+app.get("/api/wall/:id/comments", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: "Unauthorized." });
+
+  const postId = Number(req.params.id);
+  if (!Number.isInteger(postId) || postId <= 0) {
+    return res.status(400).json({ error: "Invalid post ID." });
+  }
+
+  const allMembersRes = await db.execute("SELECT * FROM members");
+  const memberMap = new Map(
+    buildMemberList(allMembersRes.rows).map((m) => [m.id, m])
+  );
+
+  const commentsRes = await db.execute({
+    sql: `SELECT id, post_id, author_id, content, created_at
+          FROM wall_comments
+          WHERE post_id = ?
+          ORDER BY created_at ASC`,
+    args: [postId],
+  });
+
+  const comments = commentsRes.rows.map((c) => {
+    const authorId = Number(c.author_id);
+    const author = memberMap.get(authorId);
+    const isOwner = authorId === user.id;
+    const isSuperadmin = user.user_type === "superadmin";
+
+    return {
+      id: Number(c.id),
+      post_id: Number(c.post_id),
+      content: String(c.content),
+      created_at: Number(c.created_at),
+      author_name: author
+        ? `${author.firstname} ${author.lastname}`
+        : "Community Member",
+      author_unit: author ? `Blk ${author.block_no} Lot ${author.lot_no}` : "",
+      child_badge: author?.is_child ? author.child_badge : "",
+      is_delinquent: Boolean(author?.is_delinquent),
+      avatar_color: String(author?.avatar_color || "#7e22ce"),
+      avatar_url: String(author?.avatar_url || ""),
+      can_delete: isSuperadmin || isOwner,
+    };
+  });
+
+  res.json({ comments });
+});
+
+app.post("/api/wall/:id/comments", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: "Unauthorized." });
+
+  const postId = Number(req.params.id);
+  const content = String(req.body?.content || "").trim();
+
+  if (!Number.isInteger(postId) || postId <= 0) {
+    return res.status(400).json({ error: "Invalid post ID." });
+  }
+  if (!content || content.length > 500) {
+    return res
+      .status(400)
+      .json({ error: "Comment must be between 1 and 500 characters." });
+  }
+
+  const postRes = await db.execute({
+    sql: "SELECT id FROM wall_posts WHERE id = ?",
+    args: [postId],
+  });
+  if (postRes.rows.length === 0) {
+    return res.status(404).json({ error: "Post not found." });
+  }
+
+  await db.execute({
+    sql: "INSERT INTO wall_comments (post_id, author_id, content, created_at) VALUES (?, ?, ?, ?)",
+    args: [postId, user.id, content, Date.now()],
+  });
+
+  res.status(201).json({ ok: true });
+});
+
+app.delete("/api/wall/comments/:commentId", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: "Unauthorized." });
+
+  const commentId = Number(req.params.commentId);
+  if (!Number.isInteger(commentId) || commentId <= 0) {
+    return res.status(400).json({ error: "Invalid comment ID." });
+  }
+
+  const existing = await db.execute({
+    sql: "SELECT id, author_id FROM wall_comments WHERE id = ?",
+    args: [commentId],
+  });
+  const comment = existing.rows[0];
+  if (!comment) {
+    return res.status(404).json({ error: "Comment not found." });
+  }
+
+  const isOwner = Number(comment.author_id) === user.id;
+  const isSuperadmin = user.user_type === "superadmin";
+  if (!isSuperadmin && !isOwner) {
+    return res
+      .status(403)
+      .json({ error: "Only the superadmin or comment author can delete this." });
+  }
+
+  await db.execute({
+    sql: "DELETE FROM wall_comments WHERE id = ?",
+    args: [commentId],
+  });
+
+  res.json({ ok: true });
 });
 
 app.delete("/api/wall/:id", async (req, res) => {

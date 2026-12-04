@@ -7,6 +7,8 @@ let wallPollTimer = null;
 let lastRenderedChatSignature = "";
 let lastRenderedWallSignature = "";
 let draftAvatarUrl = "";
+const openCommentPosts = new Set();
+const commentsCacheByPost = new Map();
 
 async function api(url, options = {}) {
   const res = await fetch(url, {
@@ -154,6 +156,8 @@ document.getElementById("logout-btn").addEventListener("click", async () => {
   lastRenderedChatSignature = "";
   lastRenderedWallSignature = "";
   draftAvatarUrl = "";
+  openCommentPosts.clear();
+  commentsCacheByPost.clear();
   document.getElementById("portal-screen").classList.add("hidden");
   document.getElementById("login-screen").classList.remove("hidden");
 });
@@ -234,17 +238,96 @@ async function enterPortal(user) {
   syncActiveTabPolling(activeBtn?.dataset.tab || "wall");
 }
 
-// --- WALL ---
+// --- WALL (Facebook-style Scrollable Feed, Heart React & Comments) ---
+function renderCommentsHtml(postId, comments = []) {
+  const itemsHtml = comments.length
+    ? comments
+        .map((c) => {
+          const initial = (c.author_name[0] || "U").toUpperCase();
+          const avatarInner = c.avatar_url
+            ? `<img src="${c.avatar_url}" alt="${escapeHtml(c.author_name)}" />`
+            : initial;
+          const childTag = c.child_badge
+            ? `<span class="child-tag">${escapeHtml(c.child_badge)}</span>`
+            : "";
+          const delinqTag = c.is_delinquent
+            ? `<span class="delinquent-tag">Delinquent</span>`
+            : "";
+          return `
+      <div class="comment-item">
+        <div class="avatar-circle" style="background:${c.avatar_color};width:30px;height:30px;font-size:0.75rem;">
+          ${avatarInner}
+        </div>
+        <div class="comment-bubble">
+          <div class="comment-meta">
+            <strong>${escapeHtml(c.author_name)}</strong>
+            ${childTag}
+            ${delinqTag}
+            <span class="help-hint">${escapeHtml(c.author_unit)} &bull; ${new Date(c.created_at).toLocaleString()}</span>
+            ${c.can_delete ? `<button type="button" class="comment-del-btn" onclick="deleteComment(${postId}, ${c.id})">Delete</button>` : ""}
+          </div>
+          <div class="comment-text">${escapeHtml(c.content)}</div>
+        </div>
+      </div>`;
+        })
+        .join("")
+    : `<div class="help-hint" style="padding:0.25rem 0;">No comments yet. Start the conversation!</div>`;
+
+  return `
+    <div class="comments-section" id="comments-box-${postId}">
+      <div class="comments-list">${itemsHtml}</div>
+      <form class="comment-form" onsubmit="submitComment(event, ${postId})">
+        <input
+          type="text"
+          id="comment-input-${postId}"
+          placeholder="Write a comment..."
+          maxlength="500"
+          required
+        />
+        <button type="submit" class="btn-primary comment-send-btn">Comment</button>
+      </form>
+    </div>`;
+}
+
+async function fetchCommentsForPost(postId) {
+  const { comments } = await api(`/api/wall/${postId}/comments`);
+  commentsCacheByPost.set(postId, comments);
+  return comments;
+}
+
 async function loadWall({ silent = false } = {}) {
   try {
     const { posts } = await api("/api/wall");
-    const signature = posts
-      .map((p) => `${p.id}:${p.content}:${p.is_anonymous}:${p.can_delete}:${p.child_badge}:${p.is_delinquent}`)
-      .join("|");
+
+    for (const postId of Array.from(openCommentPosts)) {
+      if (!posts.some((p) => p.id === postId)) {
+        openCommentPosts.delete(postId);
+      } else {
+        await fetchCommentsForPost(postId);
+      }
+    }
+
+    const openCommentsSig = Array.from(openCommentPosts)
+      .map((pid) => {
+        const list = commentsCacheByPost.get(pid) || [];
+        return `${pid}:${list.length}:${list[list.length - 1]?.id || 0}`;
+      })
+      .join(",");
+
+    const signature =
+      posts
+        .map(
+          (p) =>
+            `${p.id}:${p.content}:${p.is_anonymous}:${p.can_delete}:${p.child_badge}:${p.is_delinquent}:${p.heart_count}:${p.hearted_by_me ? 1 : 0}:${p.comment_count}`
+        )
+        .join("|") + `##open:${openCommentsSig}`;
+
     if (silent && signature === lastRenderedWallSignature) return;
     lastRenderedWallSignature = signature;
 
     const list = document.getElementById("wall-list");
+    const prevScrollTop = list.scrollTop;
+
     list.innerHTML = posts.length
       ? posts
           .map((p) => {
@@ -258,11 +341,16 @@ async function loadWall({ silent = false } = {}) {
             const delinqTag = p.is_delinquent
               ? `<span class="delinquent-tag">Delinquent</span>`
               : "";
+            const isCommentsOpen = openCommentPosts.has(p.id);
+            const commentsHtml = isCommentsOpen
+              ? renderCommentsHtml(p.id, commentsCacheByPost.get(p.id) || [])
+              : "";
+
             return `
-      <div class="card">
+      <article class="card feed-post">
         <div class="post-header">
           <div class="post-author">
-            <div class="avatar-circle" style="background:${p.avatar_color};width:36px;height:36px;font-size:0.85rem;">
+            <div class="avatar-circle" style="background:${p.avatar_color};width:40px;height:40px;font-size:0.9rem;">
               ${avatarInner}
             </div>
             <div>
@@ -276,13 +364,45 @@ async function loadWall({ silent = false } = {}) {
               </div>
             </div>
           </div>
-          ${p.can_delete ? `<button class="eye-btn" style="position:static;transform:none;color:#dc2626;" onclick="deletePost(${p.id})">Delete</button>` : ""}
+          ${p.can_delete ? `<button type="button" class="eye-btn" style="position:static;transform:none;color:#dc2626;" onclick="deletePost(${p.id})">Delete</button>` : ""}
         </div>
+
         <div class="post-body">${escapeHtml(p.content)}</div>
-      </div>`;
+
+        <div class="post-stats-bar">
+          <span>&#10084;&#65039; ${p.heart_count} ${p.heart_count === 1 ? "Heart" : "Hearts"}</span>
+          <span>${p.comment_count} ${p.comment_count === 1 ? "Comment" : "Comments"}</span>
+        </div>
+
+        <div class="post-actions-bar">
+          <button
+            type="button"
+            class="feed-action-btn ${p.hearted_by_me ? "hearted" : ""}"
+            onclick="toggleHeart(${p.id})"
+          >
+            <span>${p.hearted_by_me ? "&#10084;&#65039;" : "&#9825;"}</span>
+            <span>${p.hearted_by_me ? "Hearted" : "Heart"} (${p.heart_count})</span>
+          </button>
+
+          <button
+            type="button"
+            class="feed-action-btn ${isCommentsOpen ? "active-comments" : ""}"
+            onclick="toggleComments(${p.id})"
+          >
+            <span>&#128172;</span>
+            <span>Comments (${p.comment_count})</span>
+          </button>
+        </div>
+
+        ${commentsHtml}
+      </article>`;
           })
           .join("")
       : `<div class="card">No posts on the community wall yet. Be the first!</div>`;
+
+    if (silent && prevScrollTop > 0) {
+      list.scrollTop = prevScrollTop;
+    }
   } catch {
     if (!silent) {
       document.getElementById("wall-list").innerHTML =
@@ -291,8 +411,53 @@ async function loadWall({ silent = false } = {}) {
   }
 }
 
+window.toggleHeart = async (postId) => {
+  await api(`/api/wall/${postId}/react`, { method: "POST" });
+  lastRenderedWallSignature = "";
+  await loadWall({ silent: true });
+};
+
+window.toggleComments = async (postId) => {
+  if (openCommentPosts.has(postId)) {
+    openCommentPosts.delete(postId);
+  } else {
+    openCommentPosts.add(postId);
+    await fetchCommentsForPost(postId);
+  }
+  lastRenderedWallSignature = "";
+  await loadWall({ silent: true });
+  if (openCommentPosts.has(postId)) {
+    document.getElementById(`comment-input-${postId}`)?.focus();
+  }
+};
+
+window.submitComment = async (event, postId) => {
+  event.preventDefault();
+  const input = document.getElementById(`comment-input-${postId}`);
+  const content = input?.value?.trim() || "";
+  if (!content) return;
+  input.value = "";
+  await api(`/api/wall/${postId}/comments`, {
+    method: "POST",
+    body: JSON.stringify({ content }),
+  });
+  openCommentPosts.add(postId);
+  await fetchCommentsForPost(postId);
+  lastRenderedWallSignature = "";
+  await loadWall({ silent: true });
+};
+
+window.deleteComment = async (postId, commentId) => {
+  await api(`/api/wall/comments/${commentId}`, { method: "DELETE" });
+  await fetchCommentsForPost(postId);
+  lastRenderedWallSignature = "";
+  await loadWall({ silent: true });
+};
+
 window.deletePost = async (id) => {
   await api(`/api/wall/${id}`, { method: "DELETE" });
+  openCommentPosts.delete(id);
+  commentsCacheByPost.delete(id);
   lastRenderedWallSignature = "";
   await loadWall();
 };
@@ -309,6 +474,7 @@ document.getElementById("wall-form").addEventListener("submit", async (e) => {
   document.getElementById("wall-anon").checked = false;
   lastRenderedWallSignature = "";
   await loadWall();
+  document.getElementById("wall-list").scrollTop = 0;
 });
 
 // --- MEMBERS & DIRECT MESSAGES ---
@@ -379,7 +545,6 @@ function renderAdminDelinquencyTable() {
             ? `<span class="delinquent-tag">Delinquent</span>`
             : `<span class="badge-paid">Active</span>`;
 
-          // Child delinquency automatically follows parent; superadmin toggles primary/household member
           const actionCell = m.is_child
             ? `<span class="help-hint">Follows Parent</span>`
             : `<button class="btn-primary" style="padding:0.35rem 0.7rem;font-size:0.8rem;" onclick="setDelinquent(${m.id}, ${!isDelinq})">${isDelinq ? "Clear Delinquent" : "Mark Delinquent"}</button>`;
