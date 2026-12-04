@@ -18,7 +18,6 @@
         <!-- SUN, HOUSE & PEOPLE SILHOUETTE SCENE -->
         <div class="community-scene" aria-hidden="true">
           <svg viewBox="0 0 360 120" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <!-- Sun & Rays -->
             <g class="scene-sun">
               <circle cx="64" cy="36" r="16" fill="#f3e8ff" />
               <path
@@ -29,11 +28,9 @@
               />
             </g>
 
-            <!-- Ground Horizon -->
             <path d="M0 104H360V120H0V104Z" fill="#09090b" fill-opacity="0.72" />
             <line x1="16" y1="104" x2="344" y2="104" stroke="#e9d5ff" stroke-opacity="0.35" stroke-width="1.5" />
 
-            <!-- House Silhouette -->
             <g fill="#09090b">
               <polygon points="156,52 198,24 240,52" />
               <rect x="217" y="25" width="9" height="16" rx="1.5" />
@@ -43,17 +40,13 @@
               <rect x="212" y="61" width="12" height="11" rx="1.5" fill="#d8b4fe" fill-opacity="0.75" />
             </g>
 
-            <!-- People Silhouettes (Adult 1, Child, Adult 2) -->
             <g fill="#09090b">
-              <!-- Person 1 -->
               <circle cx="118" cy="74" r="5.5" />
               <path d="M110 82C110 80.2 111.5 79 113.3 79H122.7C124.5 79 126 80.2 126 82V104H110V82Z" />
 
-              <!-- Child -->
               <circle cx="134" cy="82" r="4.2" />
               <path d="M128 88.5C128 87.2 129.1 86.2 130.4 86.2H137.6C138.9 86.2 140 87.2 140 88.5V104H128V88.5Z" />
 
-              <!-- Person 2 -->
               <circle cx="268" cy="74" r="5.5" />
               <path d="M260 82C260 80.2 261.5 79 263.3 79H272.7C274.5 79 276 80.2 276 82V104H260V82Z" />
             </g>
@@ -157,13 +150,18 @@
         <div>
           <strong id="nav-fullname">Member Name</strong>
           <small id="nav-unit">Blk - Lot -</small>
+          <div class="sidebar-badges">
+            <span id="nav-child-badge" class="role-pill hidden"></span>
+            <span id="nav-delinquent-badge" class="delinquent-pill hidden">Delinquent</span>
+          </div>
         </div>
       </div>
 
       <nav class="nav-links">
         <button class="nav-btn active" data-tab="wall">Community Wall</button>
         <button class="nav-btn" data-tab="messages">Direct Messages</button>
-        <button class="nav-btn" data-tab="dues">Monthly Dues</button>
+        <button class="nav-btn" data-tab="amenities">Court, Pool &amp; Usables</button>
+        <button class="nav-btn dues-only" data-tab="dues">Monthly Dues</button>
         <button class="nav-btn" data-tab="rules">Community Rules</button>
         <button class="nav-btn" data-tab="profile">My Profile</button>
         <button class="nav-btn admin-only hidden" data-tab="admin">Superadmin Panel</button>
@@ -203,7 +201,7 @@
       <section id="tab-messages" class="tab-panel hidden">
         <header class="section-header">
           <h2>Member Messages</h2>
-          <p>Select any neighbor in Sun Communities 1 to start a private conversation.</p>
+          <p>Select any neighbor or household member in Sun Communities 1 to start a private conversation.</p>
         </header>
 
         <div class="chat-container card">
@@ -219,7 +217,22 @@
         </div>
       </section>
 
-      <!-- TAB 3: MONTHLY DUES -->
+      <!-- TAB 3: COURT, POOL & USABLES -->
+      <section id="tab-amenities" class="tab-panel hidden">
+        <header class="section-header">
+          <h2>Community Amenities &amp; Usables</h2>
+          <p>Check in to use community facilities such as the court, swimming pool, or playground.</p>
+        </header>
+
+        <div id="amenities-lock-banner" class="delinquent-banner hidden">
+          <strong>Delinquent Account Restriction:</strong> Your account (or your household) is marked as <strong>Delinquent</strong>, so using community amenities is disabled until settled.
+        </div>
+        <p id="amenity-action-msg" class="status-text" style="margin-bottom: 1rem;"></p>
+
+        <div id="amenities-list" class="amenities-grid"></div>
+      </section>
+
+      <!-- TAB 4: MONTHLY DUES -->
       <section id="tab-dues" class="tab-panel hidden">
         <header class="section-header">
           <h2>Monthly Dues &amp; Payments</h2>
@@ -243,7 +256,7 @@
         </div>
       </section>
 
-      <!-- TAB 4: COMMUNITY RULES -->
+      <!-- TAB 5: COMMUNITY RULES -->
       <section id="tab-rules" class="tab-panel hidden">
         <header class="section-header">
           <h2>Community Rules &amp; Guidelines</h2>
@@ -252,11 +265,11 @@
         <div id="rules-list" class="stack-list"></div>
       </section>
 
-      <!-- TAB 5: PROFILE CUSTOMIZATION -->
+      <!-- TAB 6: PROFILE & HOUSEHOLD ACCOUNTS -->
       <section id="tab-profile" class="tab-panel hidden">
         <header class="section-header">
           <h2>My Profile</h2>
-          <p>View your household record and customize your appearance or password.</p>
+          <p>View your household record, manage child accounts under your household, and customize your profile.</p>
         </header>
 
         <div class="grid-2">
@@ -303,14 +316,97 @@
             <p id="prof-msg" class="status-text"></p>
           </form>
         </div>
+
+        <!-- HOUSEHOLD CHILD ACCOUNTS SECTION (NON-CHILD MEMBERS) -->
+        <div id="household-children-card" class="card" style="margin-top: 1.5rem;">
+          <div class="household-header">
+            <div>
+              <h3>Household Child Accounts</h3>
+              <p id="household-quota-text" class="help-hint">
+                Create accounts for your children under your household (no access to monthly dues or payments).
+              </p>
+            </div>
+          </div>
+
+          <form id="create-child-form" class="form-grid-3" style="margin-top: 1rem;">
+            <div class="input-group">
+              <label>Child First Name *</label>
+              <input type="text" name="firstname" required />
+            </div>
+            <div class="input-group">
+              <label>Child Last Name</label>
+              <input type="text" name="lastname" placeholder="Defaults to your last name" />
+            </div>
+            <div class="input-group">
+              <label>Middle Name</label>
+              <input type="text" name="middlename" />
+            </div>
+
+            <div class="input-group">
+              <label>Birthdate *</label>
+              <input type="date" name="birthdate" id="child-dob" required />
+            </div>
+            <div class="input-group">
+              <label>Auto Age</label>
+              <input type="text" id="child-auto-age" readonly placeholder="Auto-calculated" />
+            </div>
+            <div class="input-group">
+              <label>Gender *</label>
+              <select name="gender" required>
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+
+            <div class="input-group">
+              <label>Child Username *</label>
+              <input type="text" name="username" placeholder="lowercase, no spaces" required />
+            </div>
+            <div class="input-group">
+              <label>Child Password *</label>
+              <input type="text" name="password" placeholder="Min 8 chars" required />
+            </div>
+            <div class="input-group">
+              <label>Badge Color</label>
+              <input type="color" name="avatar_color" value="#9333ea" />
+            </div>
+
+            <div class="full-span">
+              <button type="submit" id="create-child-btn" class="btn-primary">Add Child Account</button>
+              <span id="child-account-msg" class="status-text"></span>
+            </div>
+          </form>
+
+          <div id="household-children-list" class="child-accounts-grid" style="margin-top: 1.25rem;"></div>
+        </div>
       </section>
 
-      <!-- TAB 6: SUPERADMIN PANEL -->
+      <!-- TAB 7: SUPERADMIN PANEL -->
       <section id="tab-admin" class="tab-panel hidden">
         <header class="section-header">
           <h2>Superadmin Management</h2>
-          <p>Register new community members, assign monthly dues, and update rules.</p>
+          <p>Register members, manage delinquency status, add usable amenities, assign dues, and post rules.</p>
         </header>
+
+        <div class="card" style="margin-bottom: 1.5rem;">
+          <h3>Member Delinquency Status</h3>
+          <p class="help-hint" style="margin-top: 0.25rem; margin-bottom: 0.9rem;">
+            Marking a member as Delinquent automatically brands all child accounts under them as Delinquent and blocks amenity usage.
+          </p>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Resident</th>
+                <th>Block &amp; Lot</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="admin-delinquency-tbody"></tbody>
+          </table>
+        </div>
 
         <div class="card" style="margin-bottom: 1.5rem;">
           <h3>Create New Member Account</h3>
@@ -386,7 +482,33 @@
           </form>
         </div>
 
-        <div class="grid-2">
+        <div class="grid-2" style="margin-bottom: 1.5rem;">
+          <form id="create-amenity-form" class="card">
+            <h3>Add Usable Amenity (Court, Pool, Playground)</h3>
+            <div class="input-group">
+              <label>Amenity Name *</label>
+              <input type="text" name="name" placeholder="e.g. Tennis Court or Clubhouse" required />
+            </div>
+            <div class="input-group">
+              <label>Category</label>
+              <select name="category">
+                <option value="Court">Court</option>
+                <option value="Pool">Pool</option>
+                <option value="Playground">Playground</option>
+                <option value="Facility">Other Facility</option>
+              </select>
+            </div>
+            <div class="input-group">
+              <label>Operating Schedule</label>
+              <input type="text" name="schedule" value="6:00 AM - 9:00 PM" />
+            </div>
+            <div class="input-group">
+              <label>Usage Notes</label>
+              <input type="text" name="notes" placeholder="e.g. Proper shoes required" />
+            </div>
+            <button type="submit" class="btn-primary">Add Amenity</button>
+          </form>
+
           <form id="create-due-form" class="card">
             <h3>Add Monthly Due Billing</h3>
             <div class="input-group">
@@ -414,20 +536,20 @@
             </div>
             <button type="submit" class="btn-primary">Add Billing</button>
           </form>
-
-          <form id="create-rule-form" class="card">
-            <h3>Post New Community Rule</h3>
-            <div class="input-group">
-              <label>Rule Title</label>
-              <input type="text" name="title" placeholder="e.g. 4. Pet Policy" required />
-            </div>
-            <div class="input-group">
-              <label>Description</label>
-              <textarea name="description" rows="4" required></textarea>
-            </div>
-            <button type="submit" class="btn-primary">Publish Rule</button>
-          </form>
         </div>
+
+        <form id="create-rule-form" class="card">
+          <h3>Post New Community Rule</h3>
+          <div class="input-group">
+            <label>Rule Title</label>
+            <input type="text" name="title" placeholder="e.g. 4. Pet Policy" required />
+          </div>
+          <div class="input-group">
+            <label>Description</label>
+            <textarea name="description" rows="4" required></textarea>
+          </div>
+          <button type="submit" class="btn-primary">Publish Rule</button>
+        </form>
       </section>
     </main>
   </div>

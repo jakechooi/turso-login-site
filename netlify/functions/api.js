@@ -44,7 +44,7 @@ function verifyPassword(password, storedHash) {
 function isValidAvatarDataUrl(val) {
   if (!val) return true;
   if (typeof val !== "string") return false;
-  if (val.length > 350000) return false; // ~260KB max data URL
+  if (val.length > 350000) return false;
   return /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(val);
 }
 
@@ -82,20 +82,25 @@ function ensureDb() {
           lot_no TEXT NOT NULL,
           total_household INTEGER NOT NULL DEFAULT 1,
           user_type TEXT NOT NULL DEFAULT 'member',
+          parent_member_id INTEGER DEFAULT NULL,
+          is_delinquent INTEGER NOT NULL DEFAULT 0,
           bio TEXT DEFAULT '',
-          avatar_color TEXT DEFAULT '#2563eb',
+          avatar_color TEXT DEFAULT '#7e22ce',
           avatar_url TEXT DEFAULT '',
           created_at INTEGER NOT NULL
         )`
       );
 
-      // Safe migration if members existed before avatar_url was added
-      try {
-        await db.execute(
-          "ALTER TABLE members ADD COLUMN avatar_url TEXT DEFAULT ''"
-        );
-      } catch {
-        // Column already exists
+      for (const alterSql of [
+        "ALTER TABLE members ADD COLUMN avatar_url TEXT DEFAULT ''",
+        "ALTER TABLE members ADD COLUMN parent_member_id INTEGER DEFAULT NULL",
+        "ALTER TABLE members ADD COLUMN is_delinquent INTEGER NOT NULL DEFAULT 0",
+      ]) {
+        try {
+          await db.execute(alterSql);
+        } catch {
+          // Column already exists
+        }
       }
 
       await runStep(
@@ -158,6 +163,21 @@ function ensureDb() {
         )`
       );
 
+      await runStep(
+        "create_amenities",
+        `CREATE TABLE IF NOT EXISTS amenities (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          category TEXT NOT NULL DEFAULT 'Facility',
+          schedule TEXT DEFAULT '6:00 AM - 9:00 PM',
+          notes TEXT DEFAULT '',
+          is_available INTEGER NOT NULL DEFAULT 1,
+          last_used_by TEXT DEFAULT '',
+          last_used_at INTEGER DEFAULT NULL,
+          created_at INTEGER NOT NULL
+        )`
+      );
+
       const existingAdmin = await runStep(
         "check_superadmin",
         "SELECT id FROM members WHERE user_type = 'superadmin' LIMIT 1"
@@ -171,8 +191,8 @@ function ensureDb() {
         await runStep(
           "seed_superadmin",
           `INSERT INTO members
-           (username, password_hash, lastname, firstname, middlename, birthdate, gender, nationality, block_no, lot_no, total_household, user_type, bio, avatar_color, avatar_url, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'superadmin', ?, '#0f172a', '', ?)`,
+           (username, password_hash, lastname, firstname, middlename, birthdate, gender, nationality, block_no, lot_no, total_household, user_type, parent_member_id, is_delinquent, bio, avatar_color, avatar_url, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'superadmin', NULL, 0, ?, '#09090b', '', ?)`,
           [
             adminUser,
             hashPassword(adminPass),
@@ -185,7 +205,7 @@ function ensureDb() {
             "Admin",
             "HQ",
             1,
-            "Community Superadmin",
+            "Sun Communities 1 HOA Superadmin",
             Date.now(),
           ]
         );
@@ -222,6 +242,47 @@ function ensureDb() {
           );
         }
       }
+
+      const amenitiesCount = await runStep(
+        "check_amenities",
+        "SELECT COUNT(*) as c FROM amenities"
+      );
+
+      if (Number(amenitiesCount.rows[0].c) === 0) {
+        const defaultAmenities = [
+          [
+            "Covered Basketball Court",
+            "Court",
+            "6:00 AM - 10:00 PM",
+            "Open for resident basketball & recreational games.",
+            1,
+            Date.now(),
+          ],
+          [
+            "Community Swimming Pool",
+            "Pool",
+            "7:00 AM - 8:00 PM",
+            "Proper swimwear required; shower before entering.",
+            1,
+            Date.now(),
+          ],
+          [
+            "Children's Playground",
+            "Playground",
+            "6:00 AM - 7:30 PM",
+            "Adult supervision recommended for young kids.",
+            1,
+            Date.now(),
+          ],
+        ];
+        for (const args of defaultAmenities) {
+          await runStep(
+            "seed_amenity",
+            "INSERT INTO amenities (name, category, schedule, notes, is_available, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            args
+          );
+        }
+      }
     })().catch((err) => {
       dbReadyPromise = null;
       throw err;
@@ -247,25 +308,79 @@ function parseCookies(req) {
   );
 }
 
-function formatMember(row) {
-  return {
-    id: Number(row.id),
-    username: String(row.username),
-    lastname: String(row.lastname),
-    firstname: String(row.firstname),
-    middlename: String(row.middlename || ""),
-    birthdate: String(row.birthdate),
-    age: calculateAge(String(row.birthdate)),
-    gender: String(row.gender),
-    nationality: String(row.nationality),
-    block_no: String(row.block_no),
-    lot_no: String(row.lot_no),
-    total_household: Number(row.total_household),
-    user_type: String(row.user_type),
-    bio: String(row.bio || ""),
-    avatar_color: String(row.avatar_color || "#2563eb"),
-    avatar_url: String(row.avatar_url || ""),
-  };
+function buildMemberList(rows) {
+  const byId = new Map();
+  for (const r of rows) {
+    byId.set(Number(r.id), r);
+  }
+
+  const childCountByParent = new Map();
+  for (const r of rows) {
+    const pid = r.parent_member_id ? Number(r.parent_member_id) : null;
+    if (pid) {
+      childCountByParent.set(pid, (childCountByParent.get(pid) || 0) + 1);
+    }
+  }
+
+  return rows.map((row) => {
+    const id = Number(row.id);
+    const parentId = row.parent_member_id ? Number(row.parent_member_id) : null;
+    const parentRow = parentId ? byId.get(parentId) : null;
+    const isChild = row.user_type === "child" || Boolean(parentId);
+    const totalHousehold = Math.max(1, Number(row.total_household) || 1);
+    const createdDependents = childCountByParent.get(id) || 0;
+    const maxAdditionalDependents = isChild
+      ? 0
+      : Math.max(0, totalHousehold - 1);
+
+    const ownDelinquent = Number(row.is_delinquent) === 1;
+    const parentDelinquent =
+      parentRow && Number(parentRow.is_delinquent) === 1;
+    const isDelinquent = Boolean(ownDelinquent || parentDelinquent);
+
+    return {
+      id,
+      username: String(row.username),
+      lastname: String(row.lastname),
+      firstname: String(row.firstname),
+      middlename: String(row.middlename || ""),
+      birthdate: String(row.birthdate),
+      age: calculateAge(String(row.birthdate)),
+      gender: String(row.gender),
+      nationality: String(row.nationality),
+      block_no: String(row.block_no),
+      lot_no: String(row.lot_no),
+      total_household: totalHousehold,
+      user_type: String(row.user_type),
+      is_child: isChild,
+      parent_member_id: parentId,
+      parent_name: parentRow
+        ? `${parentRow.firstname} ${parentRow.lastname}`
+        : "",
+      child_badge: isChild && parentRow
+        ? `Child of ${parentRow.firstname} ${parentRow.lastname}`
+        : isChild
+          ? "Household Child"
+          : "",
+      is_delinquent: isDelinquent,
+      delinquent_reason: !isDelinquent
+        ? ""
+        : isChild && parentDelinquent && parentRow
+          ? `Delinquent (Household under ${parentRow.firstname} ${parentRow.lastname})`
+          : "Delinquent",
+      can_view_dues: !isChild,
+      can_manage_household: !isChild,
+      can_use_amenities: !isDelinquent,
+      created_dependents_count: createdDependents,
+      remaining_dependent_slots: Math.max(
+        0,
+        maxAdditionalDependents - createdDependents
+      ),
+      bio: String(row.bio || ""),
+      avatar_color: String(row.avatar_color || "#7e22ce"),
+      avatar_url: String(row.avatar_url || ""),
+    };
+  });
 }
 
 async function getAuthenticatedUser(req) {
@@ -273,7 +388,7 @@ async function getAuthenticatedUser(req) {
   const sid = parseCookies(req)[COOKIE_NAME];
   if (!sid) return null;
 
-  const result = await db.execute({
+  const sessRes = await db.execute({
     sql: `SELECT m.*, s.expires_at
           FROM sessions s
           JOIN members m ON m.id = s.user_id
@@ -281,7 +396,7 @@ async function getAuthenticatedUser(req) {
     args: [sid],
   });
 
-  const row = result.rows[0];
+  const row = sessRes.rows[0];
   if (!row) return null;
 
   if (Number(row.expires_at) <= Date.now()) {
@@ -289,7 +404,9 @@ async function getAuthenticatedUser(req) {
     return null;
   }
 
-  return formatMember(row);
+  const allRowsRes = await db.execute("SELECT * FROM members");
+  const formattedList = buildMemberList(allRowsRes.rows);
+  return formattedList.find((m) => m.id === Number(row.id)) || null;
 }
 
 app.use(express.json({ limit: "1mb" }));
@@ -342,7 +459,11 @@ app.post("/api/login", async (req, res) => {
       `${COOKIE_NAME}=${encodeURIComponent(sessionId)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800${isHttps ? "; Secure" : ""}`
     );
 
-    res.json({ user: formatMember(userRow) });
+    const allRowsRes = await db.execute("SELECT * FROM members");
+    const formattedUser = buildMemberList(allRowsRes.rows).find(
+      (m) => m.id === userId
+    );
+    res.json({ user: formattedUser });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Login failed." });
@@ -420,14 +541,129 @@ app.put("/api/profile", async (req, res) => {
     });
   }
 
-  const updated = await db.execute({
-    sql: "SELECT * FROM members WHERE id = ?",
-    args: [user.id],
-  });
-  res.json({ user: formatMember(updated.rows[0]) });
+  const updatedUser = await getAuthenticatedUser(req);
+  res.json({ user: updatedUser });
 });
 
-// --- SUPERADMIN: CREATE & LIST MEMBERS ---
+// --- HOUSEHOLD CHILD / DEPENDENT ACCOUNTS ---
+app.get("/api/my-household", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: "Unauthorized." });
+
+  const result = await db.execute({
+    sql: "SELECT * FROM members WHERE parent_member_id = ? ORDER BY id ASC",
+    args: [user.id],
+  });
+
+  const dependents = buildMemberList(result.rows).map((child) => {
+    const inheritedDelinquent = Boolean(user.is_delinquent || child.is_delinquent);
+    return {
+      ...child,
+      is_delinquent: inheritedDelinquent,
+      delinquent_reason: inheritedDelinquent
+        ? `Delinquent (Household under ${user.firstname} ${user.lastname})`
+        : "",
+    };
+  });
+
+  res.json({
+    total_household: user.total_household,
+    created_dependents_count: dependents.length,
+    remaining_dependent_slots: user.remaining_dependent_slots,
+    can_manage_household: user.can_manage_household,
+    dependents,
+  });
+});
+
+app.post("/api/household/children", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: "Unauthorized." });
+
+  if (!user.can_manage_household) {
+    return res
+      .status(403)
+      .json({ error: "Child accounts cannot create sub-accounts." });
+  }
+
+  if (user.remaining_dependent_slots <= 0) {
+    return res.status(400).json({
+      error: `You have reached your household limit (${user.total_household} total household members).`,
+    });
+  }
+
+  try {
+    const {
+      firstname,
+      lastname,
+      middlename = "",
+      birthdate,
+      gender,
+      nationality,
+      username,
+      password,
+      bio = "",
+      avatar_color = "#9333ea",
+    } = req.body || {};
+
+    const cleanUsername = String(username || "").trim().toLowerCase();
+    if (!/^[a-z0-9_]{3,24}$/.test(cleanUsername)) {
+      return res
+        .status(400)
+        .json({ error: "Username must be 3–24 letters, numbers, or _." });
+    }
+    if (!password || String(password).length < 8) {
+      return res
+        .status(400)
+        .json({ error: "Password must be at least 8 characters." });
+    }
+    if (!firstname || !birthdate || !gender) {
+      return res
+        .status(400)
+        .json({ error: "Please fill in child first name, birthdate, and gender." });
+    }
+
+    const safeColor = /^#[0-9a-fA-F]{6}$/.test(avatar_color || "")
+      ? avatar_color
+      : "#9333ea";
+
+    await db.execute({
+      sql: `INSERT INTO members
+            (username, password_hash, lastname, firstname, middlename, birthdate, gender, nationality, block_no, lot_no, total_household, user_type, parent_member_id, is_delinquent, bio, avatar_color, avatar_url, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'child', ?, ?, ?, ?, '', ?)`,
+      args: [
+        cleanUsername,
+        hashPassword(String(password)),
+        String(lastname || user.lastname).trim(),
+        String(firstname).trim(),
+        String(middlename).trim(),
+        String(birthdate),
+        String(gender).trim(),
+        String(nationality || user.nationality).trim(),
+        String(user.block_no),
+        String(user.lot_no),
+        user.id,
+        user.is_delinquent ? 1 : 0,
+        String(bio || `Child of ${user.firstname} ${user.lastname}`).slice(0, 240),
+        safeColor,
+        Date.now(),
+      ],
+    });
+
+    const refreshedUser = await getAuthenticatedUser(req);
+    res.status(201).json({
+      message: "Child account created under your household.",
+      user: refreshedUser,
+    });
+  } catch (err) {
+    if (String(err.message).includes("UNIQUE")) {
+      return res.status(409).json({ error: "Username already exists." });
+    }
+    console.error(err);
+    res.status(500).json({ error: "Failed to create child account." });
+  }
+});
+
+// --- SUPERADMIN: CREATE, LIST & DELINQUENCY CONTROL ---
 app.get("/api/members", async (req, res) => {
   const user = await getAuthenticatedUser(req);
   if (!user) return res.status(401).json({ error: "Unauthorized." });
@@ -435,7 +671,49 @@ app.get("/api/members", async (req, res) => {
   const result = await db.execute(
     "SELECT * FROM members ORDER BY block_no ASC, lot_no ASC, lastname ASC"
   );
-  res.json({ members: result.rows.map(formatMember) });
+  res.json({ members: buildMemberList(result.rows) });
+});
+
+app.patch("/api/admin/members/:id/delinquent", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user || user.user_type !== "superadmin") {
+    return res
+      .status(403)
+      .json({ error: "Only the Superadmin can update delinquency status." });
+  }
+
+  const memberId = Number(req.params.id);
+  if (!Number.isInteger(memberId) || memberId <= 0) {
+    return res.status(400).json({ error: "Invalid member ID." });
+  }
+
+  const existingRes = await db.execute({
+    sql: "SELECT id, user_type FROM members WHERE id = ?",
+    args: [memberId],
+  });
+  const target = existingRes.rows[0];
+  if (!target) {
+    return res.status(404).json({ error: "Member not found." });
+  }
+  if (target.user_type === "superadmin") {
+    return res
+      .status(400)
+      .json({ error: "Superadmin account cannot be marked delinquent." });
+  }
+
+  const flag = req.body?.is_delinquent ? 1 : 0;
+  await db.execute({
+    sql: "UPDATE members SET is_delinquent = ? WHERE id = ?",
+    args: [flag, memberId],
+  });
+
+  // Also sync is_delinquent column on child accounts under this member
+  await db.execute({
+    sql: "UPDATE members SET is_delinquent = ? WHERE parent_member_id = ?",
+    args: [flag, memberId],
+  });
+
+  res.json({ ok: true, is_delinquent: Boolean(flag) });
 });
 
 app.post("/api/admin/members", async (req, res) => {
@@ -491,8 +769,8 @@ app.post("/api/admin/members", async (req, res) => {
 
     await db.execute({
       sql: `INSERT INTO members
-            (username, password_hash, lastname, firstname, middlename, birthdate, gender, nationality, block_no, lot_no, total_household, user_type, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            (username, password_hash, lastname, firstname, middlename, birthdate, gender, nationality, block_no, lot_no, total_household, user_type, parent_member_id, is_delinquent, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?)`,
       args: [
         cleanUsername,
         hashPassword(String(password)),
@@ -525,19 +803,25 @@ app.get("/api/wall", async (req, res) => {
   const user = await getAuthenticatedUser(req);
   if (!user) return res.status(401).json({ error: "Unauthorized." });
 
+  const allMembersRes = await db.execute("SELECT * FROM members");
+  const memberMap = new Map(
+    buildMemberList(allMembersRes.rows).map((m) => [m.id, m])
+  );
+
   const result = await db.execute(`
-    SELECT w.id, w.content, w.is_anonymous, w.created_at, w.author_id,
-           m.firstname, m.lastname, m.block_no, m.lot_no, m.avatar_color, m.avatar_url
+    SELECT w.id, w.content, w.is_anonymous, w.created_at, w.author_id
     FROM wall_posts w
-    JOIN members m ON m.id = w.author_id
     ORDER BY w.created_at DESC
     LIMIT 100
   `);
 
   const posts = result.rows.map((r) => {
     const anon = Number(r.is_anonymous) === 1;
-    const isOwner = Number(r.author_id) === user.id;
+    const authorId = Number(r.author_id);
+    const author = memberMap.get(authorId);
+    const isOwner = authorId === user.id;
     const isSuperadmin = user.user_type === "superadmin";
+
     return {
       id: Number(r.id),
       content: String(r.content),
@@ -545,10 +829,20 @@ app.get("/api/wall", async (req, res) => {
       created_at: Number(r.created_at),
       author_name: anon
         ? "Anonymous Neighbor"
-        : `${r.firstname} ${r.lastname}`,
-      author_unit: anon ? "Hidden Unit" : `Blk ${r.block_no} Lot ${r.lot_no}`,
-      avatar_color: anon ? "#64748b" : String(r.avatar_color || "#2563eb"),
-      avatar_url: anon ? "" : String(r.avatar_url || ""),
+        : author
+          ? `${author.firstname} ${author.lastname}`
+          : "Community Member",
+      author_unit: anon
+        ? "Hidden Unit"
+        : author
+          ? `Blk ${author.block_no} Lot ${author.lot_no}`
+          : "",
+      child_badge: !anon && author?.is_child ? author.child_badge : "",
+      is_delinquent: !anon && Boolean(author?.is_delinquent),
+      avatar_color: anon
+        ? "#52525b"
+        : String(author?.avatar_color || "#7e22ce"),
+      avatar_url: anon ? "" : String(author?.avatar_url || ""),
       can_delete: isSuperadmin || isOwner,
     };
   });
@@ -660,10 +954,15 @@ app.post("/api/messages", async (req, res) => {
   res.status(201).json({ ok: true });
 });
 
-// --- MONTHLY DUES / PAYMENTS ---
+// --- MONTHLY DUES / PAYMENTS (Blocked for Child Accounts) ---
 app.get("/api/dues", async (req, res) => {
   const user = await getAuthenticatedUser(req);
   if (!user) return res.status(401).json({ error: "Unauthorized." });
+  if (!user.can_view_dues) {
+    return res
+      .status(403)
+      .json({ error: "Child accounts do not have access to monthly dues or payments." });
+  }
 
   if (user.user_type === "superadmin") {
     const result = await db.execute(`
@@ -763,6 +1062,111 @@ app.post("/api/admin/rules", async (req, res) => {
     args: [title, description, Date.now()],
   });
   res.status(201).json({ ok: true });
+});
+
+// --- AMENITIES / USABLES (Court, Pool, Playground) ---
+app.get("/api/amenities", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: "Unauthorized." });
+
+  const result = await db.execute("SELECT * FROM amenities ORDER BY id ASC");
+  res.json({
+    amenities: result.rows.map((a) => ({
+      id: Number(a.id),
+      name: String(a.name),
+      category: String(a.category || "Facility"),
+      schedule: String(a.schedule || ""),
+      notes: String(a.notes || ""),
+      is_available: Number(a.is_available) === 1,
+      last_used_by: String(a.last_used_by || ""),
+      last_used_at: a.last_used_at ? Number(a.last_used_at) : null,
+    })),
+    can_use: user.can_use_amenities,
+    is_delinquent: user.is_delinquent,
+  });
+});
+
+app.post("/api/admin/amenities", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user || user.user_type !== "superadmin") {
+    return res.status(403).json({ error: "Superadmin only." });
+  }
+
+  const name = String(req.body?.name || "").trim();
+  const category = String(req.body?.category || "Facility").trim();
+  const schedule = String(req.body?.schedule || "6:00 AM - 9:00 PM").trim();
+  const notes = String(req.body?.notes || "").trim();
+
+  if (!name) {
+    return res.status(400).json({ error: "Amenity name is required." });
+  }
+
+  await db.execute({
+    sql: `INSERT INTO amenities (name, category, schedule, notes, is_available, created_at)
+          VALUES (?, ?, ?, ?, 1, ?)`,
+    args: [name, category, schedule, notes, Date.now()],
+  });
+
+  res.status(201).json({ ok: true });
+});
+
+app.patch("/api/admin/amenities/:id/toggle", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user || user.user_type !== "superadmin") {
+    return res.status(403).json({ error: "Superadmin only." });
+  }
+
+  const id = Number(req.params.id);
+  const nextAvail = req.body?.is_available ? 1 : 0;
+
+  await db.execute({
+    sql: "UPDATE amenities SET is_available = ? WHERE id = ?",
+    args: [nextAvail, id],
+  });
+
+  res.json({ ok: true });
+});
+
+app.post("/api/amenities/:id/use", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: "Unauthorized." });
+
+  if (user.is_delinquent || !user.can_use_amenities) {
+    return res.status(403).json({
+      error:
+        "Access denied: Delinquent accounts (and children under delinquent households) cannot use community amenities.",
+    });
+  }
+
+  const id = Number(req.params.id);
+  const amenityRes = await db.execute({
+    sql: "SELECT * FROM amenities WHERE id = ?",
+    args: [id],
+  });
+  const amenity = amenityRes.rows[0];
+  if (!amenity) {
+    return res.status(404).json({ error: "Amenity not found." });
+  }
+  if (Number(amenity.is_available) !== 1) {
+    return res
+      .status(400)
+      .json({ error: "This amenity is currently unavailable." });
+  }
+
+  const usedByLabel = `${user.firstname} ${user.lastname} (Blk ${user.block_no} Lot ${user.lot_no})`;
+  const now = Date.now();
+
+  await db.execute({
+    sql: "UPDATE amenities SET last_used_by = ?, last_used_at = ? WHERE id = ?",
+    args: [usedByLabel, now, id],
+  });
+
+  res.json({
+    ok: true,
+    message: `You checked in to use ${amenity.name}.`,
+    last_used_by: usedByLabel,
+    last_used_at: now,
+  });
 });
 
 export const handler = serverless(app);
