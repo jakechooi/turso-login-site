@@ -1,117 +1,358 @@
-const authView = document.getElementById("auth-view");
-const dashboardView = document.getElementById("dashboard-view");
+let currentUser = null;
+let allMembers = [];
+let activeChatMemberId = null;
 
-const tabLogin = document.getElementById("tab-login");
-const tabRegister = document.getElementById("tab-register");
-const formTitle = document.getElementById("form-title");
-const formSubtitle = document.getElementById("form-subtitle");
-const authForm = document.getElementById("auth-form");
-const submitBtn = document.getElementById("submit-btn");
-const statusMsg = document.getElementById("status-msg");
-const passwordInput = document.getElementById("password");
-
-const userDisplay = document.getElementById("user-display");
-const userId = document.getElementById("user-id");
-const userName = document.getElementById("user-name");
-const logoutBtn = document.getElementById("logout-btn");
-
-let mode = "login"; // "login" or "register"
-
-function setStatus(message, type = "") {
-  statusMsg.textContent = message;
-  statusMsg.className = `status ${type}`.trim();
+async function api(url, options = {}) {
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Request failed.");
+  return data;
 }
 
-function switchMode(newMode) {
-  mode = newMode;
-  setStatus("");
-  if (mode === "login") {
-    tabLogin.classList.add("active");
-    tabRegister.classList.remove("active");
-    formTitle.textContent = "Welcome Back";
-    formSubtitle.textContent = "Sign in to access your account.";
-    submitBtn.textContent = "Log In";
-    passwordInput.autocomplete = "current-password";
-  } else {
-    tabRegister.classList.add("active");
-    tabLogin.classList.remove("active");
-    formTitle.textContent = "Create Account";
-    formSubtitle.textContent = "Register a new username and password.";
-    submitBtn.textContent = "Create Account";
-    passwordInput.autocomplete = "new-password";
-  }
+function calcAge(dobStr) {
+  if (!dobStr) return "";
+  const dob = new Date(dobStr);
+  if (Number.isNaN(dob.getTime())) return "";
+  const now = new Date();
+  let age = now.getFullYear() - dob.getFullYear();
+  const m = now.getMonth() - dob.getMonth();
+  if (m < 0 || (m === 0 && now.getDate() < dob.getDate())) age--;
+  return age >= 0 ? `${age} yrs old` : "";
 }
 
-function showDashboard(user) {
-  authView.classList.add("hidden");
-  dashboardView.classList.remove("hidden");
-  userDisplay.textContent = user.username;
-  userId.textContent = user.id;
-  userName.textContent = user.username;
-}
+// Show / Hide password button on login form
+document.getElementById("toggle-pass").addEventListener("click", (e) => {
+  const inp = document.getElementById("login-password");
+  const isPass = inp.type === "password";
+  inp.type = isPass ? "text" : "password";
+  e.target.textContent = isPass ? "Hide" : "Show";
+});
 
-function showAuth() {
-  dashboardView.classList.add("hidden");
-  authView.classList.remove("hidden");
-  authForm.reset();
-  setStatus("");
-}
-
-async function checkSession() {
-  try {
-    const res = await fetch("/api/me");
-    if (res.ok) {
-      const data = await res.json();
-      showDashboard(data.user);
-    } else {
-      showAuth();
-    }
-  } catch {
-    showAuth();
-  }
-}
-
-tabLogin.addEventListener("click", () => switchMode("login"));
-tabRegister.addEventListener("click", () => switchMode("register"));
-
-authForm.addEventListener("submit", async (e) => {
+// Login submit
+document.getElementById("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  setStatus("");
-  submitBtn.disabled = true;
-
-  const username = document.getElementById("username").value.trim();
-  const password = passwordInput.value;
-  const endpoint = mode === "login" ? "/api/login" : "/api/register";
-
+  const errEl = document.getElementById("login-error");
+  errEl.textContent = "";
   try {
-    const res = await fetch(endpoint, {
+    const username = document.getElementById("login-username").value;
+    const password = document.getElementById("login-password").value;
+    const { user } = await api("/api/login", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, password }),
     });
-    const data = await res.json();
-
-    if (!res.ok) {
-      setStatus(data.error || "Request failed.", "error");
-      return;
-    }
-
-    if (mode === "register") {
-      switchMode("login");
-      setStatus(data.message, "success");
-    } else {
-      showDashboard(data.user);
-    }
-  } catch {
-    setStatus("Network error. Could not reach server.", "error");
-  } finally {
-    submitBtn.disabled = false;
+    enterPortal(user);
+  } catch (err) {
+    errEl.textContent = err.message;
   }
 });
 
-logoutBtn.addEventListener("click", async () => {
-  await fetch("/api/logout", { method: "POST" });
-  showAuth();
+// Logout
+document.getElementById("logout-btn").addEventListener("click", async () => {
+  await api("/api/logout", { method: "POST" });
+  currentUser = null;
+  document.getElementById("portal-screen").classList.add("hidden");
+  document.getElementById("login-screen").classList.remove("hidden");
 });
 
-checkSession();
+// Tab navigation
+document.querySelectorAll(".nav-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
+    btn.classList.add("active");
+    document.getElementById(`tab-${btn.dataset.tab}`).classList.remove("hidden");
+  });
+});
+
+async function enterPortal(user) {
+  currentUser = user;
+  document.getElementById("login-screen").classList.add("hidden");
+  document.getElementById("portal-screen").classList.remove("hidden");
+
+  // Update sidebar user info
+  const avatar = document.getElementById("nav-avatar");
+  avatar.textContent = (user.firstname[0] || "U").toUpperCase();
+  avatar.style.background = user.avatar_color;
+  document.getElementById("nav-fullname").textContent = `${user.firstname} ${user.lastname}`;
+  document.getElementById("nav-unit").textContent = `Blk ${user.block_no} Lot ${user.lot_no} (${user.user_type})`;
+
+  // Toggle superadmin controls
+  const isAdmin = user.user_type === "superadmin";
+  document.querySelectorAll(".admin-only").forEach((el) => {
+    el.classList.toggle("hidden", !isAdmin);
+  });
+
+  renderProfile();
+  await Promise.all([loadWall(), loadMembers(), loadDues(), loadRules()]);
+}
+
+// --- WALL ---
+async function loadWall() {
+  const { posts } = await api("/api/wall");
+  const list = document.getElementById("wall-list");
+  list.innerHTML = posts.length
+    ? posts
+        .map(
+          (p) => `
+      <div class="card">
+        <div class="post-header">
+          <div class="post-author">
+            <div class="avatar-circle" style="background:${p.avatar_color};width:34px;height:34px;font-size:0.85rem;">
+              ${p.is_anonymous ? "?" : p.author_name[0].toUpperCase()}
+            </div>
+            <div>
+              <strong>${escapeHtml(p.author_name)}</strong>
+              <div style="font-size:0.78rem;color:#64748b;">
+                ${escapeHtml(p.author_unit)} &bull; ${new Date(p.created_at).toLocaleString()}
+              </div>
+            </div>
+          </div>
+          ${p.can_delete ? `<button class="eye-btn" style="position:static;transform:none;color:#dc2626;" onclick="deletePost(${p.id})">Delete</button>` : ""}
+        </div>
+        <div class="post-body">${escapeHtml(p.content)}</div>
+      </div>`
+        )
+        .join("")
+    : `<div class="card">No posts on the community wall yet. Be the first!</div>`;
+}
+
+window.deletePost = async (id) => {
+  await api(`/api/wall/${id}`, { method: "DELETE" });
+  loadWall();
+};
+
+document.getElementById("wall-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const content = document.getElementById("wall-input").value;
+  const is_anonymous = document.getElementById("wall-anon").checked;
+  await api("/api/wall", {
+    method: "POST",
+    body: JSON.stringify({ content, is_anonymous }),
+  });
+  document.getElementById("wall-input").value = "";
+  document.getElementById("wall-anon").checked = false;
+  loadWall();
+});
+
+// --- MEMBERS & DIRECT MESSAGES ---
+async function loadMembers() {
+  const { members } = await api("/api/members");
+  allMembers = members;
+
+  const others = members.filter((m) => m.id !== currentUser.id);
+  const listEl = document.getElementById("chat-member-list");
+  listEl.innerHTML = others.length
+    ? others
+        .map(
+          (m) => `
+      <button class="member-item" data-id="${m.id}" onclick="openChat(${m.id})">
+        <strong>${escapeHtml(m.firstname)} ${escapeHtml(m.lastname)}</strong>
+        <div style="font-size:0.78rem;color:#64748b;">Blk ${escapeHtml(m.block_no)} Lot ${escapeHtml(m.lot_no)}</div>
+      </button>`
+        )
+        .join("")
+    : `<div style="padding:1rem;color:#64748b;font-size:0.9rem;">No other members yet.</div>`;
+
+  // Populate Superadmin dues dropdown
+  const select = document.getElementById("due-member-select");
+  if (select) {
+    select.innerHTML = members
+      .map(
+        (m) =>
+          `<option value="${m.id}">${escapeHtml(m.lastname)}, ${escapeHtml(m.firstname)} (Blk ${escapeHtml(m.block_no)} Lot ${escapeHtml(m.lot_no)})</option>`
+      )
+      .join("");
+  }
+}
+
+window.openChat = async (otherId) => {
+  activeChatMemberId = otherId;
+  const other = allMembers.find((m) => m.id === otherId);
+  document.getElementById("chat-with-header").textContent = other
+    ? `Chat with ${other.firstname} ${other.lastname} (Blk ${other.block_no} Lot ${other.lot_no})`
+    : "Direct Message";
+  document.getElementById("chat-form").classList.remove("hidden");
+
+  document.querySelectorAll(".member-item").forEach((el) => {
+    el.classList.toggle("active", Number(el.dataset.id) === otherId);
+  });
+
+  const { messages } = await api(`/api/messages/${otherId}`);
+  const thread = document.getElementById("chat-thread");
+  thread.innerHTML = messages.length
+    ? messages
+        .map(
+          (m) => `
+      <div class="msg-bubble ${m.sender_id === currentUser.id ? "mine" : ""}">
+        ${escapeHtml(m.body)}
+      </div>`
+        )
+        .join("")
+    : `<div style="color:#64748b;font-size:0.88rem;">No messages yet. Say hello!</div>`;
+  thread.scrollTop = thread.scrollHeight;
+};
+
+document.getElementById("chat-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!activeChatMemberId) return;
+  const inp = document.getElementById("chat-input");
+  const body = inp.value;
+  inp.value = "";
+  await api("/api/messages", {
+    method: "POST",
+    body: JSON.stringify({ recipient_id: activeChatMemberId, body }),
+  });
+  openChat(activeChatMemberId);
+});
+
+// --- DUES ---
+async function loadDues() {
+  const { dues } = await api("/api/dues");
+  const isAdmin = currentUser.user_type === "superadmin";
+  const tbody = document.getElementById("dues-tbody");
+  tbody.innerHTML = dues.length
+    ? dues
+        .map(
+          (d) => `
+      <tr>
+        <td><strong>${escapeHtml(d.billing_month)}</strong></td>
+        ${isAdmin ? `<td>${escapeHtml(d.firstname || "")} ${escapeHtml(d.lastname || "")} (Blk ${escapeHtml(d.block_no || "")} Lot ${escapeHtml(d.lot_no || "")})</td>` : ""}
+        <td>&#8369;${Number(d.amount).toFixed(2)}</td>
+        <td><span class="${d.status === "Paid" ? "badge-paid" : "badge-unpaid"}">${escapeHtml(d.status)}</span></td>
+        <td>${escapeHtml(d.paid_date || "-")}</td>
+        <td>${escapeHtml(d.notes || "-")}</td>
+        ${
+          isAdmin
+            ? `<td><button class="btn-primary" style="padding:0.35rem 0.65rem;font-size:0.8rem;" onclick="toggleDue(${d.id}, '${d.status === "Paid" ? "Unpaid" : "Paid"}')">Mark ${d.status === "Paid" ? "Unpaid" : "Paid"}</button></td>`
+            : ""
+        }
+      </tr>`
+        )
+        .join("")
+    : `<tr><td colspan="7">No billing records found.</td></tr>`;
+}
+
+window.toggleDue = async (id, nextStatus) => {
+  await api(`/api/admin/dues/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ status: nextStatus }),
+  });
+  loadDues();
+};
+
+// --- RULES ---
+async function loadRules() {
+  const { rules } = await api("/api/rules");
+  document.getElementById("rules-list").innerHTML = rules
+    .map(
+      (r) => `
+    <div class="card">
+      <h3 style="margin-bottom:0.4rem;">${escapeHtml(r.title)}</h3>
+      <p style="color:#334155;line-height:1.55;">${escapeHtml(r.description)}</p>
+    </div>`
+    )
+    .join("");
+}
+
+// --- PROFILE ---
+function renderProfile() {
+  const u = currentUser;
+  document.getElementById("profile-readonly").innerHTML = `
+    <div><strong>Full Name:</strong> ${escapeHtml(u.lastname)}, ${escapeHtml(u.firstname)} ${escapeHtml(u.middlename)}</div>
+    <div><strong>Birthdate &amp; Age:</strong> ${escapeHtml(u.birthdate)} (${u.age} yrs old)</div>
+    <div><strong>Gender:</strong> ${escapeHtml(u.gender)}</div>
+    <div><strong>Nationality:</strong> ${escapeHtml(u.nationality)}</div>
+    <div><strong>Address:</strong> Block ${escapeHtml(u.block_no)}, Lot ${escapeHtml(u.lot_no)}</div>
+    <div><strong>Total Household:</strong> ${u.total_household}</div>
+    <div><strong>Role:</strong> ${escapeHtml(u.user_type)}</div>
+    <div><strong>Username:</strong> @${escapeHtml(u.username)}</div>
+  `;
+  document.getElementById("prof-color").value = u.avatar_color;
+  document.getElementById("prof-bio").value = u.bio;
+}
+
+document.getElementById("profile-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById("prof-msg");
+  try {
+    const { user } = await api("/api/profile", {
+      method: "PUT",
+      body: JSON.stringify({
+        avatar_color: document.getElementById("prof-color").value,
+        bio: document.getElementById("prof-bio").value,
+        new_password: document.getElementById("prof-pass").value,
+      }),
+    });
+    document.getElementById("prof-pass").value = "";
+    msg.textContent = "Profile updated!";
+    enterPortal(user);
+  } catch (err) {
+    msg.textContent = err.message;
+  }
+});
+
+// --- SUPERADMIN FORMS ---
+document.getElementById("admin-dob").addEventListener("change", (e) => {
+  document.getElementById("admin-auto-age").value = calcAge(e.target.value);
+});
+
+document.getElementById("create-member-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById("admin-member-msg");
+  const payload = Object.fromEntries(new FormData(e.target).entries());
+  try {
+    await api("/api/admin/members", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    e.target.reset();
+    document.getElementById("admin-auto-age").value = "";
+    msg.textContent = "Member account created!";
+    loadMembers();
+  } catch (err) {
+    msg.textContent = err.message;
+  }
+});
+
+document.getElementById("create-due-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const payload = Object.fromEntries(new FormData(e.target).entries());
+  await api("/api/admin/dues", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  e.target.reset();
+  loadDues();
+});
+
+document.getElementById("create-rule-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const payload = Object.fromEntries(new FormData(e.target).entries());
+  await api("/api/admin/rules", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  e.target.reset();
+  loadRules();
+});
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+// Auto-restore session on page load
+(async () => {
+  try {
+    const { user } = await api("/api/me");
+    enterPortal(user);
+  } catch {
+    // Stay on login screen
+  }
+})();

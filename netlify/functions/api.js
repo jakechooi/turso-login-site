@@ -13,39 +13,17 @@ const db = createClient({
 
 let dbReadyPromise = null;
 
-function ensureDb() {
-  if (!process.env.TURSO_DATABASE_URL || !process.env.TURSO_AUTH_TOKEN) {
-    return Promise.reject(
-      new Error("Missing TURSO_DATABASE_URL or TURSO_AUTH_TOKEN environment variables.")
-    );
+function calculateAge(birthdateStr) {
+  if (!birthdateStr) return null;
+  const dob = new Date(birthdateStr);
+  if (Number.isNaN(dob.getTime())) return null;
+  const today = new Date();
+  let age = today.getFullYear() - dob.getFullYear();
+  const m = today.getMonth() - dob.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < dob.getDate())) {
+    age--;
   }
-
-  if (!dbReadyPromise) {
-    dbReadyPromise = db
-      .batch(
-        [
-          `CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT NOT NULL UNIQUE,
-            password_hash TEXT NOT NULL,
-            created_at INTEGER NOT NULL
-          )`,
-          `CREATE TABLE IF NOT EXISTS sessions (
-            id TEXT PRIMARY KEY,
-            user_id INTEGER NOT NULL,
-            expires_at INTEGER NOT NULL,
-            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-          )`,
-        ],
-        "write"
-      )
-      .catch((err) => {
-        dbReadyPromise = null;
-        throw err;
-      });
-  }
-
-  return dbReadyPromise;
+  return age >= 0 ? age : 0;
 }
 
 function hashPassword(password) {
@@ -61,6 +39,150 @@ function verifyPassword(password, storedHash) {
   const original = Buffer.from(originalHex, "hex");
   if (derived.length !== original.length) return false;
   return crypto.timingSafeEqual(derived, original);
+}
+
+function ensureDb() {
+  if (!process.env.TURSO_DATABASE_URL || !process.env.TURSO_AUTH_TOKEN) {
+    return Promise.reject(
+      new Error("Missing TURSO_DATABASE_URL or TURSO_AUTH_TOKEN.")
+    );
+  }
+
+  if (!dbReadyPromise) {
+    dbReadyPromise = (async () => {
+      await db.batch(
+        [
+          `CREATE TABLE IF NOT EXISTS members (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            lastname TEXT NOT NULL,
+            firstname TEXT NOT NULL,
+            middlename TEXT DEFAULT '',
+            birthdate TEXT NOT NULL,
+            gender TEXT NOT NULL,
+            nationality TEXT NOT NULL,
+            block_no TEXT NOT NULL,
+            lot_no TEXT NOT NULL,
+            total_household INTEGER NOT NULL DEFAULT 1,
+            user_type TEXT NOT NULL DEFAULT 'member',
+            bio TEXT DEFAULT '',
+            avatar_color TEXT DEFAULT '#2563eb',
+            created_at INTEGER NOT NULL
+          )`,
+          `CREATE TABLE IF NOT EXISTS sessions (
+            id TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES members(id) ON DELETE CASCADE
+          )`,
+          `CREATE TABLE IF NOT EXISTS wall_posts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            author_id INTEGER NOT NULL,
+            content TEXT NOT NULL,
+            is_anonymous INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            FOREIGN KEY (author_id) REFERENCES members(id) ON DELETE CASCADE
+          )`,
+          `CREATE TABLE IF NOT EXISTS direct_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sender_id INTEGER NOT NULL,
+            recipient_id INTEGER NOT NULL,
+            body TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            FOREIGN KEY (sender_id) REFERENCES members(id) ON DELETE CASCADE,
+            FOREIGN KEY (recipient_id) REFERENCES members(id) ON DELETE CASCADE
+          )`,
+          `CREATE TABLE IF NOT EXISTS monthly_dues (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            member_id INTEGER NOT NULL,
+            billing_month TEXT NOT NULL,
+            amount REAL NOT NULL,
+            status TEXT NOT NULL DEFAULT 'Unpaid',
+            paid_date TEXT DEFAULT '',
+            notes TEXT DEFAULT '',
+            created_at INTEGER NOT NULL,
+            FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+          )`,
+          `CREATE TABLE IF NOT EXISTS community_rules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            description TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+          )`,
+        ],
+        "write"
+      );
+
+      // Seed the single Superadmin account if none exists yet
+      const existingAdmin = await db.execute(
+        "SELECT id FROM members WHERE user_type = 'superadmin' LIMIT 1"
+      );
+      if (existingAdmin.rows.length === 0) {
+        const adminUser = (process.env.ADMIN_USERNAME || "superadmin").trim().toLowerCase();
+        const adminPass = process.env.ADMIN_PASSWORD || "Admin12345!";
+        await db.execute({
+          sql: `INSERT INTO members
+                (username, password_hash, lastname, firstname, middlename, birthdate, gender, nationality, block_no, lot_no, total_household, user_type, bio, avatar_color, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'superadmin', ?, '#0f172a', ?)`,
+          args: [
+            adminUser,
+            hashPassword(adminPass),
+            "Administrator",
+            "Community",
+            "",
+            "1990-01-01",
+            "Prefer not to say",
+            "Filipino",
+            "Admin",
+            "HQ",
+            1,
+            "Community Superadmin",
+            Date.now(),
+          ],
+        });
+      }
+
+      // Seed default community rules if empty
+      const rulesCount = await db.execute("SELECT COUNT(*) as c FROM community_rules");
+      if (Number(rulesCount.rows[0].c) === 0) {
+        await db.batch(
+          [
+            {
+              sql: "INSERT INTO community_rules (title, description, updated_at) VALUES (?, ?, ?)",
+              args: [
+                "1. Quiet Hours & Respect",
+                "Please observe community quiet hours from 10:00 PM to 6:00 AM daily. Keep noise at considerate levels.",
+                Date.now(),
+              ],
+            },
+            {
+              sql: "INSERT INTO community_rules (title, description, updated_at) VALUES (?, ?, ?)",
+              args: [
+                "2. Monthly Association Dues",
+                "Monthly dues are settled on or before the 15th of each month to fund security, lighting, and garbage collection.",
+                Date.now(),
+              ],
+            },
+            {
+              sql: "INSERT INTO community_rules (title, description, updated_at) VALUES (?, ?, ?)",
+              args: [
+                "3. Parking & Common Areas",
+                "Park vehicles strictly within your designated Block & Lot frontage and keep road lanes clear for emergency access.",
+                Date.now(),
+              ],
+            },
+          ],
+          "write"
+        );
+      }
+    })().catch((err) => {
+      dbReadyPromise = null;
+      throw err;
+    });
+  }
+
+  return dbReadyPromise;
 }
 
 function parseCookies(req) {
@@ -79,15 +201,34 @@ function parseCookies(req) {
   );
 }
 
+function formatMember(row) {
+  return {
+    id: Number(row.id),
+    username: String(row.username),
+    lastname: String(row.lastname),
+    firstname: String(row.firstname),
+    middlename: String(row.middlename || ""),
+    birthdate: String(row.birthdate),
+    age: calculateAge(String(row.birthdate)),
+    gender: String(row.gender),
+    nationality: String(row.nationality),
+    block_no: String(row.block_no),
+    lot_no: String(row.lot_no),
+    total_household: Number(row.total_household),
+    user_type: String(row.user_type),
+    bio: String(row.bio || ""),
+    avatar_color: String(row.avatar_color || "#2563eb"),
+  };
+}
+
 async function getAuthenticatedUser(req) {
-  const cookies = parseCookies(req);
-  const sid = cookies[COOKIE_NAME];
+  const sid = parseCookies(req)[COOKIE_NAME];
   if (!sid) return null;
 
   const result = await db.execute({
-    sql: `SELECT u.id, u.username, s.expires_at
+    sql: `SELECT m.*, s.expires_at
           FROM sessions s
-          JOIN users u ON u.id = s.user_id
+          JOIN members m ON m.id = s.user_id
           WHERE s.id = ?`,
     args: [sid],
   });
@@ -100,129 +241,390 @@ async function getAuthenticatedUser(req) {
     return null;
   }
 
-  return { id: Number(row.id), username: String(row.username) };
+  return formatMember(row);
 }
 
 app.use(express.json());
 
-// Ensure DB tables exist before handling /api routes
 app.use(async (req, res, next) => {
   try {
     await ensureDb();
     next();
   } catch (err) {
     console.error("DB init error:", err);
-    res.status(500).json({ error: "Database configuration error." });
+    res.status(500).json({ error: "Database connection/configuration error." });
   }
 });
 
-// Register new user
-app.post("/api/register", async (req, res) => {
-  try {
-    const username = String(req.body?.username || "").trim().toLowerCase();
-    const password = String(req.body?.password || "");
-
-    if (!/^[a-z0-9_]{3,24}$/.test(username)) {
-      return res.status(400).json({
-        error: "Username must be 3–24 characters (letters, numbers, underscores).",
-      });
-    }
-    if (password.length < 8) {
-      return res.status(400).json({
-        error: "Password must be at least 8 characters long.",
-      });
-    }
-
-    const passwordHash = hashPassword(password);
-    await db.execute({
-      sql: "INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)",
-      args: [username, passwordHash, Date.now()],
-    });
-
-    res.status(201).json({ message: "Account created! You can now log in." });
-  } catch (err) {
-    if (String(err.message).includes("UNIQUE")) {
-      return res.status(409).json({ error: "Username is already taken." });
-    }
-    console.error("Register error:", err);
-    res.status(500).json({ error: "Server error during registration." });
-  }
-});
-
-// Log in
+// --- AUTH ---
 app.post("/api/login", async (req, res) => {
   try {
     const username = String(req.body?.username || "").trim().toLowerCase();
     const password = String(req.body?.password || "");
 
     const result = await db.execute({
-      sql: "SELECT id, username, password_hash FROM users WHERE username = ?",
+      sql: "SELECT * FROM members WHERE username = ?",
       args: [username],
     });
 
-    const user = result.rows[0];
-    if (!user || !verifyPassword(password, user.password_hash)) {
+    const userRow = result.rows[0];
+    if (!userRow || !verifyPassword(password, userRow.password_hash)) {
       return res.status(401).json({ error: "Invalid username or password." });
     }
 
     const sessionId = crypto.randomBytes(32).toString("hex");
-    const expiresAt = Date.now() + 1000 * 60 * 60 * 24 * 7; // 7 days
+    const expiresAt = Date.now() + 1000 * 60 * 60 * 24 * 7;
 
     await db.execute({
       sql: "INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)",
-      args: [sessionId, Number(user.id), expiresAt],
+      args: [sessionId, Number(userRow.id), expiresAt],
     });
 
-    const isHttps =
-      req.headers["x-forwarded-proto"] === "https" || process.env.NODE_ENV === "production";
-    const secureFlag = isHttps ? "; Secure" : "";
-
+    const isHttps = req.headers["x-forwarded-proto"] === "https";
     res.setHeader(
       "Set-Cookie",
-      `${COOKIE_NAME}=${encodeURIComponent(sessionId)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800${secureFlag}`
+      `${COOKIE_NAME}=${encodeURIComponent(sessionId)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800${isHttps ? "; Secure" : ""}`
     );
 
-    res.json({
-      message: "Logged in successfully.",
-      user: { id: Number(user.id), username: String(user.username) },
-    });
+    res.json({ user: formatMember(userRow) });
   } catch (err) {
-    console.error("Login error:", err);
-    res.status(500).json({ error: "Server error during login." });
+    console.error(err);
+    res.status(500).json({ error: "Login failed." });
   }
 });
 
-// Check active session
 app.get("/api/me", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: "Not logged in." });
+  res.json({ user });
+});
+
+app.post("/api/logout", async (req, res) => {
+  const sid = parseCookies(req)[COOKIE_NAME];
+  if (sid) {
+    await db.execute({ sql: "DELETE FROM sessions WHERE id = ?", args: [sid] });
+  }
+  res.setHeader("Set-Cookie", `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
+  res.json({ ok: true });
+});
+
+// --- PROFILE CUSTOMIZATION (Any Logged-in Member) ---
+app.put("/api/profile", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: "Unauthorized." });
+
+  const bio = String(req.body?.bio || "").slice(0, 240);
+  const avatarColor = /^#[0-9a-fA-F]{6}$/.test(req.body?.avatar_color || "")
+    ? req.body.avatar_color
+    : user.avatar_color;
+  const newPassword = String(req.body?.new_password || "");
+
+  if (newPassword && newPassword.length < 8) {
+    return res.status(400).json({ error: "New password must be at least 8 characters." });
+  }
+
+  if (newPassword) {
+    await db.execute({
+      sql: "UPDATE members SET bio = ?, avatar_color = ?, password_hash = ? WHERE id = ?",
+      args: [bio, avatarColor, hashPassword(newPassword), user.id],
+    });
+  } else {
+    await db.execute({
+      sql: "UPDATE members SET bio = ?, avatar_color = ? WHERE id = ?",
+      args: [bio, avatarColor, user.id],
+    });
+  }
+
+  const updated = await db.execute({
+    sql: "SELECT * FROM members WHERE id = ?",
+    args: [user.id],
+  });
+  res.json({ user: formatMember(updated.rows[0]) });
+});
+
+// --- SUPERADMIN: CREATE & LIST MEMBERS ---
+app.get("/api/members", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: "Unauthorized." });
+
+  const result = await db.execute(
+    "SELECT * FROM members ORDER BY block_no ASC, lot_no ASC, lastname ASC"
+  );
+  res.json({ members: result.rows.map(formatMember) });
+});
+
+app.post("/api/admin/members", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user || user.user_type !== "superadmin") {
+    return res.status(403).json({ error: "Only the Superadmin can create accounts." });
+  }
+
   try {
-    const user = await getAuthenticatedUser(req);
-    if (!user) {
-      return res.status(401).json({ error: "Not authenticated." });
+    const {
+      lastname,
+      firstname,
+      middlename = "",
+      birthdate,
+      gender,
+      nationality,
+      block_no,
+      lot_no,
+      total_household,
+      user_type = "member",
+      username,
+      password,
+    } = req.body || {};
+
+    const cleanUsername = String(username || "").trim().toLowerCase();
+    if (!/^[a-z0-9_]{3,24}$/.test(cleanUsername)) {
+      return res.status(400).json({ error: "Username must be 3–24 letters, numbers, or _." });
     }
-    res.json({ user });
+    if (!password || String(password).length < 8) {
+      return res.status(400).json({ error: "Password must be at least 8 characters." });
+    }
+    if (!lastname || !firstname || !birthdate || !gender || !nationality || !block_no || !lot_no) {
+      return res.status(400).json({ error: "Please fill in all required member fields." });
+    }
+    // Enforce only 1 superadmin
+    const safeType = user_type === "officer" ? "officer" : "member";
+
+    await db.execute({
+      sql: `INSERT INTO members
+            (username, password_hash, lastname, firstname, middlename, birthdate, gender, nationality, block_no, lot_no, total_household, user_type, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        cleanUsername,
+        hashPassword(String(password)),
+        String(lastname).trim(),
+        String(firstname).trim(),
+        String(middlename).trim(),
+        String(birthdate),
+        String(gender).trim(),
+        String(nationality).trim(),
+        String(block_no).trim(),
+        String(lot_no).trim(),
+        Math.max(1, Number(total_household) || 1),
+        safeType,
+        Date.now(),
+      ],
+    });
+
+    res.status(201).json({ message: "Member account created." });
   } catch (err) {
-    console.error("Auth check error:", err);
-    res.status(500).json({ error: "Server error checking session." });
+    if (String(err.message).includes("UNIQUE")) {
+      return res.status(409).json({ error: "Username already exists." });
+    }
+    console.error(err);
+    res.status(500).json({ error: "Failed to create member." });
   }
 });
 
-// Log out
-app.post("/api/logout", async (req, res) => {
-  try {
-    const cookies = parseCookies(req);
-    const sid = cookies[COOKIE_NAME];
-    if (sid) {
-      await db.execute({ sql: "DELETE FROM sessions WHERE id = ?", args: [sid] });
-    }
-    res.setHeader(
-      "Set-Cookie",
-      `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`
-    );
-    res.json({ message: "Logged out." });
-  } catch (err) {
-    console.error("Logout error:", err);
-    res.status(500).json({ error: "Server error during logout." });
+// --- COMMUNITY WALL (Named or Anonymous) ---
+app.get("/api/wall", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: "Unauthorized." });
+
+  const result = await db.execute(`
+    SELECT w.id, w.content, w.is_anonymous, w.created_at, w.author_id,
+           m.firstname, m.lastname, m.block_no, m.lot_no, m.avatar_color
+    FROM wall_posts w
+    JOIN members m ON m.id = w.author_id
+    ORDER BY w.created_at DESC
+    LIMIT 100
+  `);
+
+  const posts = result.rows.map((r) => {
+    const anon = Number(r.is_anonymous) === 1;
+    return {
+      id: Number(r.id),
+      content: String(r.content),
+      is_anonymous: anon,
+      created_at: Number(r.created_at),
+      author_name: anon ? "Anonymous Neighbor" : `${r.firstname} ${r.lastname}`,
+      author_unit: anon ? "Hidden Unit" : `Blk ${r.block_no} Lot ${r.lot_no}`,
+      avatar_color: anon ? "#64748b" : String(r.avatar_color || "#2563eb"),
+      can_delete: user.user_type === "superadmin" || Number(r.author_id) === user.id,
+    };
+  });
+
+  res.json({ posts });
+});
+
+app.post("/api/wall", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: "Unauthorized." });
+
+  const content = String(req.body?.content || "").trim();
+  const isAnonymous = req.body?.is_anonymous ? 1 : 0;
+
+  if (!content || content.length > 1000) {
+    return res.status(400).json({ error: "Message must be between 1 and 1000 characters." });
   }
+
+  await db.execute({
+    sql: "INSERT INTO wall_posts (author_id, content, is_anonymous, created_at) VALUES (?, ?, ?, ?)",
+    args: [user.id, content, isAnonymous, Date.now()],
+  });
+
+  res.status(201).json({ ok: true });
+});
+
+app.delete("/api/wall/:id", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: "Unauthorized." });
+
+  const postId = Number(req.params.id);
+  if (user.user_type === "superadmin") {
+    await db.execute({ sql: "DELETE FROM wall_posts WHERE id = ?", args: [postId] });
+  } else {
+    await db.execute({
+      sql: "DELETE FROM wall_posts WHERE id = ? AND author_id = ?",
+      args: [postId, user.id],
+    });
+  }
+  res.json({ ok: true });
+});
+
+// --- DIRECT MESSAGES BETWEEN MEMBERS ---
+app.get("/api/messages/:otherId", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: "Unauthorized." });
+
+  const otherId = Number(req.params.otherId);
+  const result = await db.execute({
+    sql: `SELECT id, sender_id, recipient_id, body, created_at
+          FROM direct_messages
+          WHERE (sender_id = ? AND recipient_id = ?)
+             OR (sender_id = ? AND recipient_id = ?)
+          ORDER BY created_at ASC
+          LIMIT 200`,
+    args: [user.id, otherId, otherId, user.id],
+  });
+
+  res.json({
+    messages: result.rows.map((m) => ({
+      id: Number(m.id),
+      sender_id: Number(m.sender_id),
+      recipient_id: Number(m.recipient_id),
+      body: String(m.body),
+      created_at: Number(m.created_at),
+    })),
+  });
+});
+
+app.post("/api/messages", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: "Unauthorized." });
+
+  const recipientId = Number(req.body?.recipient_id);
+  const body = String(req.body?.body || "").trim();
+
+  if (!recipientId || recipientId === user.id || !body) {
+    return res.status(400).json({ error: "Invalid recipient or empty message." });
+  }
+
+  await db.execute({
+    sql: "INSERT INTO direct_messages (sender_id, recipient_id, body, created_at) VALUES (?, ?, ?, ?)",
+    args: [user.id, recipientId, body.slice(0, 1000), Date.now()],
+  });
+
+  res.status(201).json({ ok: true });
+});
+
+// --- MONTHLY DUES / PAYMENTS ---
+app.get("/api/dues", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: "Unauthorized." });
+
+  if (user.user_type === "superadmin") {
+    const result = await db.execute(`
+      SELECT d.*, m.firstname, m.lastname, m.block_no, m.lot_no
+      FROM monthly_dues d
+      JOIN members m ON m.id = d.member_id
+      ORDER BY d.created_at DESC
+    `);
+    return res.json({ dues: result.rows });
+  }
+
+  const result = await db.execute({
+    sql: "SELECT * FROM monthly_dues WHERE member_id = ? ORDER BY created_at DESC",
+    args: [user.id],
+  });
+  res.json({ dues: result.rows });
+});
+
+app.post("/api/admin/dues", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user || user.user_type !== "superadmin") {
+    return res.status(403).json({ error: "Superadmin only." });
+  }
+
+  const { member_id, billing_month, amount, status = "Unpaid", paid_date = "", notes = "" } = req.body || {};
+  if (!member_id || !billing_month || amount === undefined) {
+    return res.status(400).json({ error: "Member, billing month, and amount are required." });
+  }
+
+  await db.execute({
+    sql: `INSERT INTO monthly_dues (member_id, billing_month, amount, status, paid_date, notes, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    args: [
+      Number(member_id),
+      String(billing_month).trim(),
+      Number(amount),
+      String(status),
+      String(paid_date),
+      String(notes),
+      Date.now(),
+    ],
+  });
+
+  res.status(201).json({ ok: true });
+});
+
+app.patch("/api/admin/dues/:id", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user || user.user_type !== "superadmin") {
+    return res.status(403).json({ error: "Superadmin only." });
+  }
+
+  const id = Number(req.params.id);
+  const status = req.body?.status === "Paid" ? "Paid" : "Unpaid";
+  const paidDate = status === "Paid" ? new Date().toISOString().slice(0, 10) : "";
+
+  await db.execute({
+    sql: "UPDATE monthly_dues SET status = ?, paid_date = ? WHERE id = ?",
+    args: [status, paidDate, id],
+  });
+
+  res.json({ ok: true });
+});
+
+// --- COMMUNITY RULES ---
+app.get("/api/rules", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: "Unauthorized." });
+
+  const result = await db.execute("SELECT * FROM community_rules ORDER BY id ASC");
+  res.json({ rules: result.rows });
+});
+
+app.post("/api/admin/rules", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user || user.user_type !== "superadmin") {
+    return res.status(403).json({ error: "Superadmin only." });
+  }
+
+  const title = String(req.body?.title || "").trim();
+  const description = String(req.body?.description || "").trim();
+  if (!title || !description) {
+    return res.status(400).json({ error: "Title and description required." });
+  }
+
+  await db.execute({
+    sql: "INSERT INTO community_rules (title, description, updated_at) VALUES (?, ?, ?)",
+    args: [title, description, Date.now()],
+  });
+  res.status(201).json({ ok: true });
 });
 
 export const handler = serverless(app);

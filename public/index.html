@@ -3,62 +3,335 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Account Portal</title>
+  <title>Our Community Portal</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <main class="card">
-    <!-- Auth View (Login / Register) -->
-    <section id="auth-view">
-      <div class="tabs">
-        <button id="tab-login" class="tab active" type="button">Log In</button>
-        <button id="tab-register" class="tab" type="button">Register</button>
+  <!-- STYLISH LOGIN VIEW -->
+  <div id="login-screen" class="login-wrapper">
+    <div class="login-card">
+      <div class="login-hero">
+        <div class="hero-badge">HOA &amp; Neighborhood Hub</div>
+        <h1>Welcome Home to Your Community.</h1>
+        <p>
+          Connect with neighbors, post on the community wall, track monthly dues,
+          and stay updated on neighborhood guidelines—all in one secure place.
+        </p>
+        <ul class="hero-highlights">
+          <li><span>&#9679;</span> Private Member-to-Member Messaging</li>
+          <li><span>&#9679;</span> Community Wall with Anonymous Mode</li>
+          <li><span>&#9679;</span> Real-Time Monthly Dues &amp; Rules</li>
+        </ul>
       </div>
 
-      <h1 id="form-title">Welcome Back</h1>
-      <p id="form-subtitle" class="subtitle">Sign in to access your account.</p>
+      <div class="login-form-side">
+        <div class="brand-mark">CP</div>
+        <h2>Member Sign In</h2>
+        <p class="subtitle">Enter the credentials provided by your Superadmin.</p>
 
-      <form id="auth-form">
-        <label for="username">Username</label>
-        <input
-          id="username"
-          name="username"
-          type="text"
-          autocomplete="username"
-          placeholder="e.g. jakechooi"
-          required
-        />
+        <form id="login-form" autocomplete="on">
+          <div class="input-group">
+            <label for="login-username">Username</label>
+            <div class="input-field">
+              <input
+                type="text"
+                id="login-username"
+                placeholder="e.g. juan_delacruz"
+                required
+              />
+            </div>
+          </div>
 
-        <label for="password">Password</label>
-        <input
-          id="password"
-          name="password"
-          type="password"
-          autocomplete="current-password"
-          placeholder="At least 8 characters"
-          required
-        />
+          <div class="input-group">
+            <label for="login-password">Password</label>
+            <div class="input-field password-field">
+              <input
+                type="password"
+                id="login-password"
+                placeholder="••••••••"
+                required
+              />
+              <button type="button" id="toggle-pass" class="eye-btn" title="Show/Hide Password">
+                Show
+              </button>
+            </div>
+          </div>
 
-        <button id="submit-btn" type="submit" class="btn-primary">Log In</button>
-      </form>
+          <button type="submit" class="btn-primary-glow" id="login-btn">
+            Sign In to Portal
+          </button>
+          <p id="login-error" class="error-text"></p>
+        </form>
 
-      <p id="status-msg" class="status" role="alert"></p>
-    </section>
+        <div class="login-footer-note">
+          Need an account? Contact your Community Superadmin.
+        </div>
+      </div>
+    </div>
+  </div>
 
-    <!-- Logged-In Dashboard View -->
-    <section id="dashboard-view" class="hidden">
-      <div class="badge">Authenticated</div>
-      <h1>Hello, <span id="user-display"></span>!</h1>
-      <p class="subtitle">Your session is active and verified against Turso.</p>
-
-      <div class="info-box">
-        <div><strong>User ID:</strong> <span id="user-id"></span></div>
-        <div><strong>Username:</strong> <span id="user-name"></span></div>
+  <!-- MAIN PORTAL VIEW (HIDDEN UNTIL LOGGED IN) -->
+  <div id="portal-screen" class="portal-layout hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="avatar-circle" id="nav-avatar">U</div>
+        <div>
+          <strong id="nav-fullname">Member Name</strong>
+          <small id="nav-unit">Blk - Lot -</small>
+        </div>
       </div>
 
-      <button id="logout-btn" type="button" class="btn-secondary">Log Out</button>
-    </section>
-  </main>
+      <nav class="nav-links">
+        <button class="nav-btn active" data-tab="wall">Community Wall</button>
+        <button class="nav-btn" data-tab="messages">Direct Messages</button>
+        <button class="nav-btn" data-tab="dues">Monthly Dues</button>
+        <button class="nav-btn" data-tab="rules">Community Rules</button>
+        <button class="nav-btn" data-tab="profile">My Profile</button>
+        <button class="nav-btn admin-only hidden" data-tab="admin">Superadmin Panel</button>
+      </nav>
+
+      <button id="logout-btn" class="btn-logout">Log Out</button>
+    </aside>
+
+    <main class="main-content">
+      <!-- TAB 1: COMMUNITY WALL -->
+      <section id="tab-wall" class="tab-panel active">
+        <header class="section-header">
+          <h2>Community Wall</h2>
+          <p>Share announcements, reminders, or post anonymously to the neighborhood.</p>
+        </header>
+
+        <form id="wall-form" class="card compose-card">
+          <textarea
+            id="wall-input"
+            rows="3"
+            placeholder="Write something to the community..."
+            required
+          ></textarea>
+          <div class="compose-actions">
+            <label class="anon-toggle">
+              <input type="checkbox" id="wall-anon" />
+              <span>Post Anonymously</span>
+            </label>
+            <button type="submit" class="btn-primary">Post to Wall</button>
+          </div>
+        </form>
+
+        <div id="wall-list" class="stack-list"></div>
+      </section>
+
+      <!-- TAB 2: DIRECT MESSAGES -->
+      <section id="tab-messages" class="tab-panel hidden">
+        <header class="section-header">
+          <h2>Member Messages</h2>
+          <p>Select any neighbor to start a private conversation.</p>
+        </header>
+
+        <div class="chat-container card">
+          <div class="chat-members" id="chat-member-list"></div>
+          <div class="chat-box">
+            <div class="chat-header" id="chat-with-header">Select a member to chat</div>
+            <div class="chat-messages" id="chat-thread"></div>
+            <form id="chat-form" class="chat-input-row hidden">
+              <input type="text" id="chat-input" placeholder="Type a message..." required />
+              <button type="submit" class="btn-primary">Send</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: MONTHLY DUES -->
+      <section id="tab-dues" class="tab-panel hidden">
+        <header class="section-header">
+          <h2>Monthly Dues &amp; Payments</h2>
+          <p>View your household billing history and payment status.</p>
+        </header>
+        <div class="card">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Month</th>
+                <th class="admin-only hidden">Resident</th>
+                <th>Amount</th>
+                <th>Status</th>
+                <th>Paid Date</th>
+                <th>Notes</th>
+                <th class="admin-only hidden">Action</th>
+              </tr>
+            </thead>
+            <tbody id="dues-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 4: COMMUNITY RULES -->
+      <section id="tab-rules" class="tab-panel hidden">
+        <header class="section-header">
+          <h2>Community Rules &amp; Guidelines</h2>
+          <p>Official policies for all residents and households.</p>
+        </header>
+        <div id="rules-list" class="stack-list"></div>
+      </section>
+
+      <!-- TAB 5: PROFILE CUSTOMIZATION -->
+      <section id="tab-profile" class="tab-panel hidden">
+        <header class="section-header">
+          <h2>My Profile</h2>
+          <p>View your household record and customize your appearance or password.</p>
+        </header>
+
+        <div class="grid-2">
+          <div class="card">
+            <h3>Household Details</h3>
+            <div id="profile-readonly" class="info-grid"></div>
+          </div>
+
+          <form id="profile-form" class="card">
+            <h3>Customize Profile</h3>
+            <div class="input-group">
+              <label for="prof-color">Avatar Badge Color</label>
+              <input type="color" id="prof-color" value="#2563eb" />
+            </div>
+            <div class="input-group">
+              <label for="prof-bio">Short Bio / Household Note</label>
+              <textarea id="prof-bio" rows="3" placeholder="Say hello to your neighbors..."></textarea>
+            </div>
+            <div class="input-group">
+              <label for="prof-pass">Change Password (leave blank to keep current)</label>
+              <input type="password" id="prof-pass" placeholder="Min 8 characters" />
+            </div>
+            <button type="submit" class="btn-primary">Save Profile</button>
+            <p id="prof-msg" class="status-text"></p>
+          </form>
+        </div>
+      </section>
+
+      <!-- TAB 6: SUPERADMIN PANEL -->
+      <section id="tab-admin" class="tab-panel hidden">
+        <header class="section-header">
+          <h2>Superadmin Management</h2>
+          <p>Register new community members, assign monthly dues, and update rules.</p>
+        </header>
+
+        <div class="card" style="margin-bottom: 1.5rem;">
+          <h3>Create New Member Account</h3>
+          <form id="create-member-form" class="form-grid-3">
+            <div class="input-group">
+              <label>Last Name *</label>
+              <input type="text" name="lastname" required />
+            </div>
+            <div class="input-group">
+              <label>First Name *</label>
+              <input type="text" name="firstname" required />
+            </div>
+            <div class="input-group">
+              <label>Middle Name</label>
+              <input type="text" name="middlename" />
+            </div>
+
+            <div class="input-group">
+              <label>Birthdate *</label>
+              <input type="date" name="birthdate" id="admin-dob" required />
+            </div>
+            <div class="input-group">
+              <label>Auto Age</label>
+              <input type="text" id="admin-auto-age" readonly placeholder="Auto-calculated" />
+            </div>
+            <div class="input-group">
+              <label>Gender *</label>
+              <select name="gender" required>
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+
+            <div class="input-group">
+              <label>Nationality *</label>
+              <input type="text" name="nationality" value="Filipino" required />
+            </div>
+            <div class="input-group">
+              <label>Block No. *</label>
+              <input type="text" name="block_no" placeholder="e.g. 4" required />
+            </div>
+            <div class="input-group">
+              <label>Lot No. *</label>
+              <input type="text" name="lot_no" placeholder="e.g. 12" required />
+            </div>
+
+            <div class="input-group">
+              <label>Total Household *</label>
+              <input type="number" name="total_household" min="1" value="1" required />
+            </div>
+            <div class="input-group">
+              <label>User Type *</label>
+              <select name="user_type">
+                <option value="member">Member</option>
+                <option value="officer">HOA Officer</option>
+              </select>
+            </div>
+            <div class="input-group">
+              <label>Username *</label>
+              <input type="text" name="username" placeholder="lowercase, no spaces" required />
+            </div>
+
+            <div class="input-group">
+              <label>Initial Password *</label>
+              <input type="text" name="password" placeholder="Min 8 chars" required />
+            </div>
+
+            <div class="full-span">
+              <button type="submit" class="btn-primary">Create Member Account</button>
+              <span id="admin-member-msg" class="status-text"></span>
+            </div>
+          </form>
+        </div>
+
+        <div class="grid-2">
+          <form id="create-due-form" class="card">
+            <h3>Add Monthly Due Billing</h3>
+            <div class="input-group">
+              <label>Select Member</label>
+              <select name="member_id" id="due-member-select" required></select>
+            </div>
+            <div class="input-group">
+              <label>Billing Month</label>
+              <input type="text" name="billing_month" placeholder="e.g. December 2026" required />
+            </div>
+            <div class="input-group">
+              <label>Amount (PHP)</label>
+              <input type="number" name="amount" step="0.01" value="500" required />
+            </div>
+            <div class="input-group">
+              <label>Status</label>
+              <select name="status">
+                <option value="Unpaid">Unpaid</option>
+                <option value="Paid">Paid</option>
+              </select>
+            </div>
+            <div class="input-group">
+              <label>Notes</label>
+              <input type="text" name="notes" placeholder="Optional note" />
+            </div>
+            <button type="submit" class="btn-primary">Add Billing</button>
+          </form>
+
+          <form id="create-rule-form" class="card">
+            <h3>Post New Community Rule</h3>
+            <div class="input-group">
+              <label>Rule Title</label>
+              <input type="text" name="title" placeholder="e.g. 4. Pet Policy" required />
+            </div>
+            <div class="input-group">
+              <label>Description</label>
+              <textarea name="description" rows="4" required></textarea>
+            </div>
+            <button type="submit" class="btn-primary">Publish Rule</button>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
 
   <script src="app.js"></script>
 </body>
