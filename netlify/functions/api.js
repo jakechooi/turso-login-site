@@ -50,76 +50,92 @@ function ensureDb() {
 
   if (!dbReadyPromise) {
     dbReadyPromise = (async () => {
-      await db.batch(
-        [
-          `CREATE TABLE IF NOT EXISTS members (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT NOT NULL UNIQUE,
-            password_hash TEXT NOT NULL,
-            lastname TEXT NOT NULL,
-            firstname TEXT NOT NULL,
-            middlename TEXT DEFAULT '',
-            birthdate TEXT NOT NULL,
-            gender TEXT NOT NULL,
-            nationality TEXT NOT NULL,
-            block_no TEXT NOT NULL,
-            lot_no TEXT NOT NULL,
-            total_household INTEGER NOT NULL DEFAULT 1,
-            user_type TEXT NOT NULL DEFAULT 'member',
-            bio TEXT DEFAULT '',
-            avatar_color TEXT DEFAULT '#2563eb',
-            created_at INTEGER NOT NULL
-          )`,
-          `CREATE TABLE IF NOT EXISTS sessions (
-            id TEXT PRIMARY KEY,
-            user_id INTEGER NOT NULL,
-            expires_at INTEGER NOT NULL,
-            FOREIGN KEY (user_id) REFERENCES members(id) ON DELETE CASCADE
-          )`,
-          `CREATE TABLE IF NOT EXISTS wall_posts (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            author_id INTEGER NOT NULL,
-            content TEXT NOT NULL,
-            is_anonymous INTEGER NOT NULL DEFAULT 0,
-            created_at INTEGER NOT NULL,
-            FOREIGN KEY (author_id) REFERENCES members(id) ON DELETE CASCADE
-          )`,
-          `CREATE TABLE IF NOT EXISTS direct_messages (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            sender_id INTEGER NOT NULL,
-            recipient_id INTEGER NOT NULL,
-            body TEXT NOT NULL,
-            created_at INTEGER NOT NULL,
-            FOREIGN KEY (sender_id) REFERENCES members(id) ON DELETE CASCADE,
-            FOREIGN KEY (recipient_id) REFERENCES members(id) ON DELETE CASCADE
-          )`,
-          `CREATE TABLE IF NOT EXISTS monthly_dues (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            member_id INTEGER NOT NULL,
-            billing_month TEXT NOT NULL,
-            amount REAL NOT NULL,
-            status TEXT NOT NULL DEFAULT 'Unpaid',
-            paid_date TEXT DEFAULT '',
-            notes TEXT DEFAULT '',
-            created_at INTEGER NOT NULL,
-            FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
-          )`,
-          `CREATE TABLE IF NOT EXISTS community_rules (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT NOT NULL,
-            description TEXT NOT NULL,
-            updated_at INTEGER NOT NULL
-          )`,
-        ],
-        "write"
-      );
+      await db.execute("PRAGMA foreign_keys = ON");
+
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS members (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          username TEXT NOT NULL UNIQUE,
+          password_hash TEXT NOT NULL,
+          lastname TEXT NOT NULL,
+          firstname TEXT NOT NULL,
+          middlename TEXT DEFAULT '',
+          birthdate TEXT NOT NULL,
+          gender TEXT NOT NULL,
+          nationality TEXT NOT NULL,
+          block_no TEXT NOT NULL,
+          lot_no TEXT NOT NULL,
+          total_household INTEGER NOT NULL DEFAULT 1,
+          user_type TEXT NOT NULL DEFAULT 'member',
+          bio TEXT DEFAULT '',
+          avatar_color TEXT DEFAULT '#2563eb',
+          created_at INTEGER NOT NULL
+        )
+      `);
+
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS sessions (
+          id TEXT PRIMARY KEY,
+          user_id INTEGER NOT NULL,
+          expires_at INTEGER NOT NULL,
+          FOREIGN KEY (user_id) REFERENCES members(id) ON DELETE CASCADE
+        )
+      `);
+
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS wall_posts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          author_id INTEGER NOT NULL,
+          content TEXT NOT NULL,
+          is_anonymous INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL,
+          FOREIGN KEY (author_id) REFERENCES members(id) ON DELETE CASCADE
+        )
+      `);
+
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS direct_messages (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          sender_id INTEGER NOT NULL,
+          recipient_id INTEGER NOT NULL,
+          body TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          FOREIGN KEY (sender_id) REFERENCES members(id) ON DELETE CASCADE,
+          FOREIGN KEY (recipient_id) REFERENCES members(id) ON DELETE CASCADE
+        )
+      `);
+
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS monthly_dues (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          member_id INTEGER NOT NULL,
+          billing_month TEXT NOT NULL,
+          amount REAL NOT NULL,
+          status TEXT NOT NULL DEFAULT 'Unpaid',
+          paid_date TEXT DEFAULT '',
+          notes TEXT DEFAULT '',
+          created_at INTEGER NOT NULL,
+          FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+        )
+      `);
+
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS community_rules (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          title TEXT NOT NULL,
+          description TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
+        )
+      `);
 
       // Seed the single Superadmin account if none exists yet
       const existingAdmin = await db.execute(
         "SELECT id FROM members WHERE user_type = 'superadmin' LIMIT 1"
       );
       if (existingAdmin.rows.length === 0) {
-        const adminUser = (process.env.ADMIN_USERNAME || "superadmin").trim().toLowerCase();
+        const adminUser = (process.env.ADMIN_USERNAME || "superadmin")
+          .trim()
+          .toLowerCase();
         const adminPass = process.env.ADMIN_PASSWORD || "Admin12345!";
         await db.execute({
           sql: `INSERT INTO members
@@ -144,37 +160,33 @@ function ensureDb() {
       }
 
       // Seed default community rules if empty
-      const rulesCount = await db.execute("SELECT COUNT(*) as c FROM community_rules");
+      const rulesCount = await db.execute(
+        "SELECT COUNT(*) as c FROM community_rules"
+      );
       if (Number(rulesCount.rows[0].c) === 0) {
-        await db.batch(
+        const defaultRules = [
           [
-            {
-              sql: "INSERT INTO community_rules (title, description, updated_at) VALUES (?, ?, ?)",
-              args: [
-                "1. Quiet Hours & Respect",
-                "Please observe community quiet hours from 10:00 PM to 6:00 AM daily. Keep noise at considerate levels.",
-                Date.now(),
-              ],
-            },
-            {
-              sql: "INSERT INTO community_rules (title, description, updated_at) VALUES (?, ?, ?)",
-              args: [
-                "2. Monthly Association Dues",
-                "Monthly dues are settled on or before the 15th of each month to fund security, lighting, and garbage collection.",
-                Date.now(),
-              ],
-            },
-            {
-              sql: "INSERT INTO community_rules (title, description, updated_at) VALUES (?, ?, ?)",
-              args: [
-                "3. Parking & Common Areas",
-                "Park vehicles strictly within your designated Block & Lot frontage and keep road lanes clear for emergency access.",
-                Date.now(),
-              ],
-            },
+            "1. Quiet Hours & Respect",
+            "Please observe community quiet hours from 10:00 PM to 6:00 AM daily. Keep noise at considerate levels.",
+            Date.now(),
           ],
-          "write"
-        );
+          [
+            "2. Monthly Association Dues",
+            "Monthly dues are settled on or before the 15th of each month to fund security, lighting, and garbage collection.",
+            Date.now(),
+          ],
+          [
+            "3. Parking & Common Areas",
+            "Park vehicles strictly within your designated Block & Lot frontage and keep road lanes clear for emergency access.",
+            Date.now(),
+          ],
+        ];
+        for (const args of defaultRules) {
+          await db.execute({
+            sql: "INSERT INTO community_rules (title, description, updated_at) VALUES (?, ?, ?)",
+            args,
+          });
+        }
       }
     })().catch((err) => {
       dbReadyPromise = null;
@@ -222,6 +234,7 @@ function formatMember(row) {
 }
 
 async function getAuthenticatedUser(req) {
+  await ensureDb();
   const sid = parseCookies(req)[COOKIE_NAME];
   if (!sid) return null;
 
@@ -252,13 +265,16 @@ app.use(async (req, res, next) => {
     next();
   } catch (err) {
     console.error("DB init error:", err);
-    res.status(500).json({ error: "Database connection/configuration error." });
+    res
+      .status(500)
+      .json({ error: "Database connection/configuration error." });
   }
 });
 
 // --- AUTH ---
 app.post("/api/login", async (req, res) => {
   try {
+    await ensureDb();
     const username = String(req.body?.username || "").trim().toLowerCase();
     const password = String(req.body?.password || "");
 
@@ -282,7 +298,7 @@ app.post("/api/login", async (req, res) => {
 
     await db.execute({
       sql: "INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)",
-      args: [sessionId, Number(userRow.id), expiresAt],
+      args: [sessionId, userId, expiresAt],
     });
 
     const isHttps = req.headers["x-forwarded-proto"] === "https";
@@ -305,11 +321,15 @@ app.get("/api/me", async (req, res) => {
 });
 
 app.post("/api/logout", async (req, res) => {
+  await ensureDb();
   const sid = parseCookies(req)[COOKIE_NAME];
   if (sid) {
     await db.execute({ sql: "DELETE FROM sessions WHERE id = ?", args: [sid] });
   }
-  res.setHeader("Set-Cookie", `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
+  res.setHeader(
+    "Set-Cookie",
+    `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`
+  );
   res.json({ ok: true });
 });
 
@@ -325,7 +345,9 @@ app.put("/api/profile", async (req, res) => {
   const newPassword = String(req.body?.new_password || "");
 
   if (newPassword && newPassword.length < 8) {
-    return res.status(400).json({ error: "New password must be at least 8 characters." });
+    return res
+      .status(400)
+      .json({ error: "New password must be at least 8 characters." });
   }
 
   if (newPassword) {
@@ -361,7 +383,9 @@ app.get("/api/members", async (req, res) => {
 app.post("/api/admin/members", async (req, res) => {
   const user = await getAuthenticatedUser(req);
   if (!user || user.user_type !== "superadmin") {
-    return res.status(403).json({ error: "Only the Superadmin can create accounts." });
+    return res
+      .status(403)
+      .json({ error: "Only the Superadmin can create accounts." });
   }
 
   try {
@@ -382,15 +406,29 @@ app.post("/api/admin/members", async (req, res) => {
 
     const cleanUsername = String(username || "").trim().toLowerCase();
     if (!/^[a-z0-9_]{3,24}$/.test(cleanUsername)) {
-      return res.status(400).json({ error: "Username must be 3–24 letters, numbers, or _." });
+      return res
+        .status(400)
+        .json({ error: "Username must be 3–24 letters, numbers, or _." });
     }
     if (!password || String(password).length < 8) {
-      return res.status(400).json({ error: "Password must be at least 8 characters." });
+      return res
+        .status(400)
+        .json({ error: "Password must be at least 8 characters." });
     }
-    if (!lastname || !firstname || !birthdate || !gender || !nationality || !block_no || !lot_no) {
-      return res.status(400).json({ error: "Please fill in all required member fields." });
+    if (
+      !lastname ||
+      !firstname ||
+      !birthdate ||
+      !gender ||
+      !nationality ||
+      !block_no ||
+      !lot_no
+    ) {
+      return res
+        .status(400)
+        .json({ error: "Please fill in all required member fields." });
     }
-    // Enforce only 1 superadmin
+
     const safeType = user_type === "officer" ? "officer" : "member";
 
     await db.execute({
@@ -445,10 +483,13 @@ app.get("/api/wall", async (req, res) => {
       content: String(r.content),
       is_anonymous: anon,
       created_at: Number(r.created_at),
-      author_name: anon ? "Anonymous Neighbor" : `${r.firstname} ${r.lastname}`,
+      author_name: anon
+        ? "Anonymous Neighbor"
+        : `${r.firstname} ${r.lastname}`,
       author_unit: anon ? "Hidden Unit" : `Blk ${r.block_no} Lot ${r.lot_no}`,
       avatar_color: anon ? "#64748b" : String(r.avatar_color || "#2563eb"),
-      can_delete: user.user_type === "superadmin" || Number(r.author_id) === user.id,
+      can_delete:
+        user.user_type === "superadmin" || Number(r.author_id) === user.id,
     };
   });
 
@@ -463,7 +504,9 @@ app.post("/api/wall", async (req, res) => {
   const isAnonymous = req.body?.is_anonymous ? 1 : 0;
 
   if (!content || content.length > 1000) {
-    return res.status(400).json({ error: "Message must be between 1 and 1000 characters." });
+    return res
+      .status(400)
+      .json({ error: "Message must be between 1 and 1000 characters." });
   }
 
   await db.execute({
@@ -480,7 +523,10 @@ app.delete("/api/wall/:id", async (req, res) => {
 
   const postId = Number(req.params.id);
   if (user.user_type === "superadmin") {
-    await db.execute({ sql: "DELETE FROM wall_posts WHERE id = ?", args: [postId] });
+    await db.execute({
+      sql: "DELETE FROM wall_posts WHERE id = ?",
+      args: [postId],
+    });
   } else {
     await db.execute({
       sql: "DELETE FROM wall_posts WHERE id = ? AND author_id = ?",
@@ -525,7 +571,9 @@ app.post("/api/messages", async (req, res) => {
   const body = String(req.body?.body || "").trim();
 
   if (!recipientId || recipientId === user.id || !body) {
-    return res.status(400).json({ error: "Invalid recipient or empty message." });
+    return res
+      .status(400)
+      .json({ error: "Invalid recipient or empty message." });
   }
 
   await db.execute({
@@ -564,9 +612,18 @@ app.post("/api/admin/dues", async (req, res) => {
     return res.status(403).json({ error: "Superadmin only." });
   }
 
-  const { member_id, billing_month, amount, status = "Unpaid", paid_date = "", notes = "" } = req.body || {};
+  const {
+    member_id,
+    billing_month,
+    amount,
+    status = "Unpaid",
+    paid_date = "",
+    notes = "",
+  } = req.body || {};
   if (!member_id || !billing_month || amount === undefined) {
-    return res.status(400).json({ error: "Member, billing month, and amount are required." });
+    return res
+      .status(400)
+      .json({ error: "Member, billing month, and amount are required." });
   }
 
   await db.execute({
