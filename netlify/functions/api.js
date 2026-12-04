@@ -272,6 +272,11 @@ app.post("/api/login", async (req, res) => {
       return res.status(401).json({ error: "Invalid username or password." });
     }
 
+    const userId = Number(userRow.id);
+    if (!Number.isInteger(userId) || userId <= 0) {
+      return res.status(500).json({ error: "Invalid member record ID." });
+    }
+
     const sessionId = crypto.randomBytes(32).toString("hex");
     const expiresAt = Date.now() + 1000 * 60 * 60 * 24 * 7;
 
