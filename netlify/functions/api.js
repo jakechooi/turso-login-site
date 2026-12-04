@@ -1,7 +1,7 @@
 import express from "express";
 import crypto from "node:crypto";
 import serverless from "serverless-http";
-import { createClient } from "@libsql/client";
+import { createClient } from "@libsql/client/web";
 
 const app = express();
 const COOKIE_NAME = "sid";

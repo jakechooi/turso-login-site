@@ -3,6 +3,7 @@
 
 [functions]
   node_bundler = "esbuild"
+  external_node_modules = ["@libsql/linux-x64-gnu", "@libsql/linux-x64-musl", "@libsql/win32-x64-msvc", "@libsql/darwin-x64", "@libsql/darwin-arm64"]
 
 [[redirects]]
   from = "/api/*"
