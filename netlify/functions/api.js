@@ -41,6 +41,15 @@ function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(derived, original);
 }
 
+async function runStep(label, sql, args = []) {
+  try {
+    return await db.execute({ sql, args });
+  } catch (err) {
+    console.error(`DB step failed [${label}]:`, err);
+    throw err;
+  }
+}
+
 function ensureDb() {
   if (!process.env.TURSO_DATABASE_URL || !process.env.TURSO_AUTH_TOKEN) {
     return Promise.reject(
@@ -50,10 +59,9 @@ function ensureDb() {
 
   if (!dbReadyPromise) {
     dbReadyPromise = (async () => {
-      await db.execute("PRAGMA foreign_keys = ON");
-
-      await db.execute(`
-        CREATE TABLE IF NOT EXISTS members (
+      await runStep(
+        "create_members",
+        `CREATE TABLE IF NOT EXISTS members (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           username TEXT NOT NULL UNIQUE,
           password_hash TEXT NOT NULL,
@@ -70,31 +78,34 @@ function ensureDb() {
           bio TEXT DEFAULT '',
           avatar_color TEXT DEFAULT '#2563eb',
           created_at INTEGER NOT NULL
-        )
-      `);
+        )`
+      );
 
-      await db.execute(`
-        CREATE TABLE IF NOT EXISTS sessions (
+      await runStep(
+        "create_sessions",
+        `CREATE TABLE IF NOT EXISTS sessions (
           id TEXT PRIMARY KEY,
           user_id INTEGER NOT NULL,
           expires_at INTEGER NOT NULL,
           FOREIGN KEY (user_id) REFERENCES members(id) ON DELETE CASCADE
-        )
-      `);
+        )`
+      );
 
-      await db.execute(`
-        CREATE TABLE IF NOT EXISTS wall_posts (
+      await runStep(
+        "create_wall_posts",
+        `CREATE TABLE IF NOT EXISTS wall_posts (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           author_id INTEGER NOT NULL,
           content TEXT NOT NULL,
           is_anonymous INTEGER NOT NULL DEFAULT 0,
           created_at INTEGER NOT NULL,
           FOREIGN KEY (author_id) REFERENCES members(id) ON DELETE CASCADE
-        )
-      `);
+        )`
+      );
 
-      await db.execute(`
-        CREATE TABLE IF NOT EXISTS direct_messages (
+      await runStep(
+        "create_direct_messages",
+        `CREATE TABLE IF NOT EXISTS direct_messages (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           sender_id INTEGER NOT NULL,
           recipient_id INTEGER NOT NULL,
@@ -102,11 +113,12 @@ function ensureDb() {
           created_at INTEGER NOT NULL,
           FOREIGN KEY (sender_id) REFERENCES members(id) ON DELETE CASCADE,
           FOREIGN KEY (recipient_id) REFERENCES members(id) ON DELETE CASCADE
-        )
-      `);
+        )`
+      );
 
-      await db.execute(`
-        CREATE TABLE IF NOT EXISTS monthly_dues (
+      await runStep(
+        "create_monthly_dues",
+        `CREATE TABLE IF NOT EXISTS monthly_dues (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           member_id INTEGER NOT NULL,
           billing_month TEXT NOT NULL,
@@ -116,32 +128,35 @@ function ensureDb() {
           notes TEXT DEFAULT '',
           created_at INTEGER NOT NULL,
           FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
-        )
-      `);
+        )`
+      );
 
-      await db.execute(`
-        CREATE TABLE IF NOT EXISTS community_rules (
+      await runStep(
+        "create_community_rules",
+        `CREATE TABLE IF NOT EXISTS community_rules (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           title TEXT NOT NULL,
           description TEXT NOT NULL,
           updated_at INTEGER NOT NULL
-        )
-      `);
+        )`
+      );
 
-      // Seed the single Superadmin account if none exists yet
-      const existingAdmin = await db.execute(
+      const existingAdmin = await runStep(
+        "check_superadmin",
         "SELECT id FROM members WHERE user_type = 'superadmin' LIMIT 1"
       );
+
       if (existingAdmin.rows.length === 0) {
         const adminUser = (process.env.ADMIN_USERNAME || "superadmin")
           .trim()
           .toLowerCase();
         const adminPass = process.env.ADMIN_PASSWORD || "Admin12345!";
-        await db.execute({
-          sql: `INSERT INTO members
-                (username, password_hash, lastname, firstname, middlename, birthdate, gender, nationality, block_no, lot_no, total_household, user_type, bio, avatar_color, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'superadmin', ?, '#0f172a', ?)`,
-          args: [
+        await runStep(
+          "seed_superadmin",
+          `INSERT INTO members
+           (username, password_hash, lastname, firstname, middlename, birthdate, gender, nationality, block_no, lot_no, total_household, user_type, bio, avatar_color, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'superadmin', ?, '#0f172a', ?)`,
+          [
             adminUser,
             hashPassword(adminPass),
             "Administrator",
@@ -155,14 +170,15 @@ function ensureDb() {
             1,
             "Community Superadmin",
             Date.now(),
-          ],
-        });
+          ]
+        );
       }
 
-      // Seed default community rules if empty
-      const rulesCount = await db.execute(
+      const rulesCount = await runStep(
+        "check_rules",
         "SELECT COUNT(*) as c FROM community_rules"
       );
+
       if (Number(rulesCount.rows[0].c) === 0) {
         const defaultRules = [
           [
@@ -182,10 +198,11 @@ function ensureDb() {
           ],
         ];
         for (const args of defaultRules) {
-          await db.execute({
-            sql: "INSERT INTO community_rules (title, description, updated_at) VALUES (?, ?, ?)",
-            args,
-          });
+          await runStep(
+            "seed_rule",
+            "INSERT INTO community_rules (title, description, updated_at) VALUES (?, ?, ?)",
+            args
+          );
         }
       }
     })().catch((err) => {
@@ -315,22 +332,32 @@ app.post("/api/login", async (req, res) => {
 });
 
 app.get("/api/me", async (req, res) => {
-  const user = await getAuthenticatedUser(req);
-  if (!user) return res.status(401).json({ error: "Not logged in." });
-  res.json({ user });
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) return res.status(401).json({ error: "Not logged in." });
+    res.json({ user });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Failed to check session." });
+  }
 });
 
 app.post("/api/logout", async (req, res) => {
-  await ensureDb();
-  const sid = parseCookies(req)[COOKIE_NAME];
-  if (sid) {
-    await db.execute({ sql: "DELETE FROM sessions WHERE id = ?", args: [sid] });
+  try {
+    await ensureDb();
+    const sid = parseCookies(req)[COOKIE_NAME];
+    if (sid) {
+      await db.execute({ sql: "DELETE FROM sessions WHERE id = ?", args: [sid] });
+    }
+    res.setHeader(
+      "Set-Cookie",
+      `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Logout failed." });
   }
-  res.setHeader(
-    "Set-Cookie",
-    `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`
-  );
-  res.json({ ok: true });
 });
 
 // --- PROFILE CUSTOMIZATION (Any Logged-in Member) ---
